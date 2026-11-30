@@ -1,6 +1,6 @@
-// HomeBite database. One model for each table of our ERD (25 tables).
-// A few columns were added while coding, for example to lock an account after many wrong passwords.
-// @map keeps the table and column names of the ERD (snake_case) inside the database.
+// HomeBite data model (ERD v2). One Prisma model per ERD entity of Deliverable 2 (24 tables),
+// with the small additions decided for the implementation phase (see docs/ARCHITECTURE.md
+// section "Schema deltas"). Table and column names follow the ERD in snake_case.
 
 generator client {
   provider = "prisma-client-js"
@@ -66,6 +66,7 @@ enum PaymentMethod {
 enum PaymentStatus {
   pending
   paid
+  failed
   partially_refunded
   refunded
 }
@@ -81,13 +82,6 @@ enum OfferResponse {
   accepted
   rejected
   expired
-}
-
-enum TripStatus {
-  planned
-  in_progress
-  completed
-  cancelled
 }
 
 enum WalletTxType {
@@ -107,6 +101,11 @@ enum FeaturedStatus {
   cancelled
 }
 
+enum RatedSide {
+  cook
+  driver
+}
+
 enum SenderRole {
   customer
   cook
@@ -117,7 +116,8 @@ enum SenderRole {
 
 model Customer {
   id                   Int           @id @default(autoincrement()) @map("customer_id")
-  fullName             String        @map("full_name")
+  firstName            String        @map("first_name")
+  lastName             String        @map("last_name")
   email                String        @unique
   phone                String
   passwordHash         String        @map("password_hash")
@@ -135,7 +135,6 @@ model Customer {
   addresses Address[]
   purchases PackagePurchase[]
   orders    Order[]
-  ratings   Rating[]
   messages  Message[]
 
   @@map("customer")
@@ -143,7 +142,8 @@ model Customer {
 
 model Admin {
   id                  Int           @id @default(autoincrement()) @map("admin_id")
-  fullName            String        @map("full_name")
+  firstName           String        @map("first_name")
+  lastName            String        @map("last_name")
   email               String        @unique
   phone               String
   passwordHash        String        @map("password_hash")
@@ -175,7 +175,8 @@ model City {
 
 model HomeCook {
   id                   Int            @id @default(autoincrement()) @map("cook_id")
-  fullName             String         @map("full_name")
+  firstName            String         @map("first_name")
+  lastName             String         @map("last_name")
   email                String         @unique
   phone                String
   passwordHash         String         @map("password_hash")
@@ -213,10 +214,8 @@ model HomeCook {
   meals              Meal[]
   packages           Package[]
   orders             Order[]
-  trips              DeliveryTrip[]
   walletTransactions WalletTransaction[]
   featured           FeaturedSubscription[]
-  ratings            Rating[]
   messages           Message[]
 
   @@map("home_cook")
@@ -250,14 +249,15 @@ model CookDay {
 
 model Driver {
   id                          Int            @id @default(autoincrement()) @map("driver_id")
-  fullName                    String         @map("full_name")
+  firstName                   String         @map("first_name")
+  lastName                    String         @map("last_name")
   email                       String         @unique
   phone                       String
   passwordHash                String         @map("password_hash")
   accountStatus               AccountStatus  @default(active) @map("account_status")
   preferredLanguage           Language       @default(ar) @map("preferred_language")
   vehicleType                 String         @map("vehicle_type")
-  plateNumber                 String         @map("plate_number")
+  plateNumber                 String         @unique @map("plate_number")
   idDocument                  String         @map("id_document")
   licenseDocument             String         @map("license_document")
   vehicleRegistrationDocument String         @map("vehicle_registration_document")
@@ -265,6 +265,7 @@ model Driver {
   approvedAt                  DateTime?      @map("approved_at")
   rejectionReason             String?        @map("rejection_reason")
   isAvailable                 Boolean        @default(false) @map("is_available")
+  loggedOutAt                 DateTime?      @map("logged_out_at")
   lastLatitude                Decimal?       @db.Decimal(9, 6) @map("last_latitude")
   lastLongitude               Decimal?       @db.Decimal(9, 6) @map("last_longitude")
   lastLocationAt              DateTime?      @map("last_location_at")
@@ -279,9 +280,7 @@ model Driver {
   locations          DriverLocation[]
   orders             Order[]
   offers             DeliveryOffer[]
-  trips              DeliveryTrip[]
   walletTransactions WalletTransaction[]
-  ratings            Rating[]
   messages           Message[]
 
   @@map("driver")
@@ -299,6 +298,7 @@ model DriverLocation {
   order  Order? @relation(fields: [orderId], references: [id])
 
   @@index([driverId, recordedAt])
+  @@index([orderId, recordedAt])
   @@map("driver_location")
 }
 
@@ -338,6 +338,8 @@ model Meal {
   isActive         Boolean @default(true) @map("is_active")
   isAvailableToday Boolean @default(true) @map("is_available_today")
   unavailableOn    DateTime? @map("unavailable_on") @db.Date
+  /// portions the cook can make per day; null = no limit (cart and package booking never go above what is left)
+  dailyQuantity    Int?    @map("daily_quantity")
 
   cook         HomeCook      @relation(fields: [cookId], references: [id], onDelete: Cascade)
   days         MealDay[]
@@ -414,7 +416,6 @@ model PackagePurchase {
   address            Address?            @relation(fields: [addressId], references: [id])
   orders             Order[]
   payment            Payment?
-  refunds            Refund[]
   walletTransactions WalletTransaction[]
 
   @@index([customerId])
@@ -444,7 +445,6 @@ model Order {
   deliveryPin      String          @map("delivery_pin")
   cashCollected    Decimal?        @db.Decimal(10, 2) @map("cash_collected")
   driverId         Int?            @map("driver_id")
-  tripId           Int?            @map("trip_id")
   customerNotes    String?         @map("customer_notes")
   placedAt         DateTime        @default(now()) @map("placed_at")
   acceptedAt       DateTime?       @map("accepted_at")
@@ -464,11 +464,9 @@ model Order {
   purchase  PackagePurchase? @relation(fields: [purchaseId], references: [id])
   address   Address?         @relation(fields: [addressId], references: [id])
   driver    Driver?          @relation(fields: [driverId], references: [id])
-  trip      DeliveryTrip?    @relation(fields: [tripId], references: [id])
 
   items              OrderItem[]
   payment            Payment?
-  refunds            Refund[]
   offers             DeliveryOffer[]
   locations          DriverLocation[]
   walletTransactions WalletTransaction[]
@@ -515,7 +513,7 @@ model Payment {
 
   order    Order?                 @relation(fields: [orderId], references: [id])
   purchase PackagePurchase?       @relation(fields: [purchaseId], references: [id])
-  featured FeaturedSubscription[]
+  featured FeaturedSubscription?
   refunds  Refund[]
 
   @@map("payment")
@@ -524,8 +522,6 @@ model Payment {
 model Refund {
   id               Int          @id @default(autoincrement()) @map("refund_id")
   paymentId        Int          @map("payment_id")
-  orderId          Int?         @map("order_id")
-  purchaseId       Int?         @map("purchase_id")
   orderItemId      Int?         @map("order_item_id")
   amount           Decimal      @db.Decimal(10, 2)
   reason           String
@@ -533,14 +529,12 @@ model Refund {
   gatewayReference String?      @map("gateway_reference")
   requestedAt      DateTime     @default(now()) @map("requested_at")
   processedAt      DateTime?    @map("processed_at")
-  approvedById     Int?         @map("approved_by")
+  adminId          Int?         @map("admin_id")
   failureReason    String?      @map("failure_reason")
 
   payment    Payment             @relation(fields: [paymentId], references: [id])
-  order      Order?              @relation(fields: [orderId], references: [id])
-  purchase   PackagePurchase?    @relation(fields: [purchaseId], references: [id])
   orderItem  OrderItem?          @relation(fields: [orderItemId], references: [id])
-  approvedBy Admin?              @relation("RefundApprovedBy", fields: [approvedById], references: [id])
+  admin      Admin?              @relation("RefundApprovedBy", fields: [adminId], references: [id])
   walletTransactions WalletTransaction[]
 
   @@index([paymentId])
@@ -559,14 +553,14 @@ model WalletTransaction {
   transferReference String?      @map("transfer_reference")
   description       String
   createdAt         DateTime     @default(now()) @map("created_at")
-  createdById       Int?         @map("created_by")
+  adminId           Int?         @map("admin_id")
 
   cook      HomeCook?        @relation(fields: [cookId], references: [id])
   driver    Driver?          @relation(fields: [driverId], references: [id])
   order     Order?           @relation(fields: [orderId], references: [id])
   purchase  PackagePurchase? @relation(fields: [purchaseId], references: [id])
   refund    Refund?          @relation(fields: [refundId], references: [id])
-  createdBy Admin?           @relation("WalletCreatedBy", fields: [createdById], references: [id])
+  admin     Admin?           @relation("WalletCreatedBy", fields: [adminId], references: [id])
 
   @@index([cookId])
   @@index([driverId])
@@ -580,11 +574,11 @@ model FeaturedSubscription {
   endDate   DateTime       @map("end_date") @db.Date
   amount    Decimal        @db.Decimal(10, 2)
   status    FeaturedStatus @default(pending)
-  paymentId Int?           @map("payment_id")
+  paymentId Int            @unique @map("payment_id")
   createdAt DateTime       @default(now()) @map("created_at")
 
   cook    HomeCook @relation(fields: [cookId], references: [id])
-  payment Payment? @relation(fields: [paymentId], references: [id])
+  payment Payment  @relation(fields: [paymentId], references: [id])
 
   @@index([cookId])
   @@map("featured_subscription")
@@ -606,50 +600,26 @@ model DeliveryOffer {
   order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
   driver Driver @relation(fields: [driverId], references: [id])
 
+  @@unique([orderId, driverId, cycle])
   @@index([orderId])
   @@index([driverId, response])
   @@map("delivery_offer")
 }
 
-model DeliveryTrip {
-  id                  Int        @id @default(autoincrement()) @map("trip_id")
-  driverId            Int        @map("driver_id")
-  cookId              Int        @map("cook_id")
-  tripDate            DateTime   @map("trip_date") @db.Date
-  pickupWindowStart   String     @map("pickup_window_start") @db.VarChar(5)
-  pickupWindowEnd     String     @map("pickup_window_end") @db.VarChar(5)
-  deliveryWindowStart String     @map("delivery_window_start") @db.VarChar(5)
-  deliveryWindowEnd   String     @map("delivery_window_end") @db.VarChar(5)
-  status              TripStatus @default(planned)
-  createdAt           DateTime   @default(now()) @map("created_at")
-
-  driver Driver   @relation(fields: [driverId], references: [id])
-  cook   HomeCook @relation(fields: [cookId], references: [id])
-  orders Order[]
-
-  @@index([driverId, tripDate])
-  @@map("delivery_trip")
-}
-
 // ---------------------------------------------------------------- ratings, chat, settings
 
 model Rating {
-  id         Int      @id @default(autoincrement()) @map("rating_id")
-  orderId    Int      @map("order_id")
-  customerId Int      @map("customer_id")
-  cookId     Int?     @map("cook_id")
-  driverId   Int?     @map("driver_id")
-  stars      Int
-  comment    String?
-  createdAt  DateTime @default(now()) @map("created_at")
+  id        Int       @id @default(autoincrement()) @map("rating_id")
+  orderId   Int       @map("order_id")
+  /// which side this rating is for; the customer, cook and driver are known from the order
+  ratedSide RatedSide @map("rated_side")
+  stars     Int
+  comment   String?
+  createdAt DateTime  @default(now()) @map("created_at")
 
-  order    Order     @relation(fields: [orderId], references: [id])
-  customer Customer  @relation(fields: [customerId], references: [id])
-  cook     HomeCook? @relation(fields: [cookId], references: [id])
-  driver   Driver?   @relation(fields: [driverId], references: [id])
+  order Order @relation(fields: [orderId], references: [id])
 
-  @@unique([orderId, cookId])
-  @@unique([orderId, driverId])
+  @@unique([orderId, ratedSide])
   @@map("rating")
 }
 
@@ -680,9 +650,69 @@ model PlatformSetting {
   value       String   @map("setting_value")
   description String
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
-  updatedById Int?     @map("updated_by")
+  adminId     Int?     @map("admin_id")
 
-  updatedBy Admin? @relation(fields: [updatedById], references: [id])
+  admin Admin? @relation(fields: [adminId], references: [id])
 
   @@map("platform_setting")
+}
+
+// ---------------------------------------------------------------- tool tables (outside the ERD)
+// These three tables support testing and operations only. They are not
+// business entities and are not part of the D2 ERD; their names start with tool_ so they are easy
+// to tell apart. They live in the database because the web and worker containers on Railway each
+// have their own disposable disk, so files written there are split between the two and lost on
+// every deploy. Nothing in the business tables refers to them.
+
+/// Test mailbox: every e-mail the platform "sent" while APP_ENV is development or test (the
+/// testing tools read it). Not used for storage in production, where Resend really sends the mail.
+model ToolMail {
+  id        Int      @id @default(autoincrement()) @map("mail_id")
+  sentAt    DateTime @default(now()) @map("sent_at")
+  toAddress String   @map("to_address")
+  subject   String
+  html      String
+  text      String?
+  tag       String?
+  /// transport that handled it: "inbox" (kept only) or "resend" (also really sent)
+  transport String
+
+  @@index([sentAt])
+  @@index([toAddress, sentAt])
+  @@map("tool_mail")
+}
+
+/// Append-only audit log (D3 3.3 and 4.1): logins and failed logins, approvals, suspensions,
+/// refunds, wallet adjustments, payouts and setting changes, with the actor, time, IP and the old
+/// and new values. Rows are only ever inserted.
+model ToolAuditLog {
+  id         Int      @id @default(autoincrement()) @map("audit_id")
+  at         DateTime @default(now())
+  event      String
+  actorRole  String   @map("actor_role")
+  actorId    Int?     @map("actor_id")
+  actorEmail String?  @map("actor_email")
+  ip         String?
+  targetType String?  @map("target_type")
+  targetId   String?  @map("target_id")
+  before     Json?
+  after      Json?
+  meta       Json?
+
+  @@index([at])
+  @@index([event, at])
+  @@map("tool_audit_log")
+}
+
+/// Server error log (written together with one JSON line on stdout).
+model ToolErrorLog {
+  id      Int      @id @default(autoincrement()) @map("error_id")
+  at      DateTime @default(now())
+  scope   String
+  message String
+  stack   String?
+  extra   Json?
+
+  @@index([at])
+  @@map("tool_error_log")
 }

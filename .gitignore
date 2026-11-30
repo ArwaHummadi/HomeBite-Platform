@@ -34,3 +34,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# uploaded files and test output on this computer
+/.next-*/
+data/*
+!data/.gitkeep
+test-results/
+playwright-report/
+*.log

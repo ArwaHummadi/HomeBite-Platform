@@ -4,35 +4,58 @@
   "private": true,
   "description": "Web platform connecting home cooks with customers and drivers",
   "scripts": {
-    "dev": "next dev",
+    "predev": "tsx scripts/ensure-env.ts",
+    "dev": "tsx watch --clear-screen=false server.ts --development",
     "build": "prisma generate && next build",
-    "start": "next start",
-    "postinstall": "prisma generate",
+    "prestart": "tsx scripts/ensure-env.ts",
+    "start": "tsx server.ts --production",
     "setup": "tsx scripts/setup.ts",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
+    "db:embedded": "tsx scripts/embedded-postgres.ts",
     "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:generate": "prisma generate",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "prisma migrate reset --force --skip-seed && tsx prisma/seed.ts",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "typecheck": "tsc --noEmit",
+    "lint": "next lint"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.700.0",
+    "@aws-sdk/s3-request-presigner": "^3.700.0",
     "@prisma/client": "6.19.3",
+    "bcryptjs": "^3.0.2",
+    "concurrently": "^9.2.0",
     "dotenv": "^16.4.7",
+    "iron-session": "^8.0.4",
+    "leaflet": "^1.9.4",
     "next": "15.5.29",
+    "node-cron": "^4.2.0",
+    "pg": "^8.16.0",
     "react": "19.1.10",
     "react-dom": "19.1.10",
-    "tsx": "^4.20.0"
+    "resend": "^6.0.0",
+    "tsx": "^4.20.0",
+    "ws": "^8.18.0",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@types/leaflet": "^1.9.12",
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "@types/ws": "^8.18.0",
+    "embedded-postgres": "17.11.0-beta.19",
     "prisma": "6.19.3",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
   },
   "engines": {
     "node": ">=20.9"
