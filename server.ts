@@ -9,7 +9,8 @@ import path from "node:path";
 import { createServer } from "node:http";
 import next from "next";
 import { attachWebSocketServer } from "./src/server/ws";
-import { appBaseUrl, appEnv, appPort, isProduction } from "./src/server/env";
+import { appBaseUrl, appEnv, appPort, isProduction, testingToolsEnabled } from "./src/server/env";
+import { trackRequest } from "./src/server/testlab/timings";
 import { CLIENT_IP_HEADER, resolveClientIp, trustedProxyHops } from "./src/server/http-guards";
 
 const dev = process.env.NODE_ENV !== "production";
@@ -29,6 +30,8 @@ async function main() {
   const handle = app.getRequestHandler();
   const upgrade = app.getUpgradeHandler();
   const hops = trustedProxyHops();
+  // Test Lab timings: outside production only; one clock read and one array push per request
+  const timings = testingToolsEnabled();
   const hsts = isProduction() && appBaseUrl().startsWith("https://");
 
   const server = createServer((req, res) => {
@@ -39,6 +42,7 @@ async function main() {
     if (ip) req.headers[CLIENT_IP_HEADER] = ip;
     else delete req.headers[CLIENT_IP_HEADER];
     if (hsts) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    if (timings) trackRequest(req, res);
     void handle(req, res);
   });
 

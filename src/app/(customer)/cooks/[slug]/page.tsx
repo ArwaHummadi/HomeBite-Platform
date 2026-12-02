@@ -95,7 +95,7 @@ export default async function CookPage({ params, searchParams }: { params: Promi
           <Icon name="chat" /> {t("cust.cook.chat")}
         </Link>
       }
-      hasBar={tab === "menu"}
+      hasBar={tab === "menu" && !page.closedTemporarily}
     >
       <div className="glass cook-hero" style={{ padding: 14, background: "linear-gradient(120deg,#C2E2BC,#DDEFA9)", border: 0, borderRadius: 26 }}>
         <div className="row">
@@ -124,6 +124,29 @@ export default async function CookPage({ params, searchParams }: { params: Promi
         </div>
       </div>
 
+      {page.closedTemporarily ? (
+        <>
+          {/* suspended kitchen: nothing can be ordered or bought; a package holder still reaches the package */}
+          <div className="alert am" style={{ marginTop: 10 }} role="status" data-testid="kitchen-suspended">
+            <Icon name="clock" />
+            <span>
+              <b>{t("cust.suspended.title")}</b>
+              <br />
+              {t("cust.suspended.text")}
+            </span>
+          </div>
+          {page.packages
+            .filter((p) => purchases.get(p.id))
+            .map((p) => (
+              <Link key={p.id} href={`/packages/${purchases.get(p.id).purchaseId}`} className="btn g w" style={{ marginTop: 10 }}>
+                <Icon name="cal" /> {p.name} · {t("cust.cook.openMyPackage", { n: purchases.get(p.id).remainingMeals })}
+              </Link>
+            ))}
+          <Link href={back} className="btn l w" style={{ marginTop: 10 }}>
+            {t("cust.suspended.others")}
+          </Link>
+        </>
+      ) : (
       <div className="dk2" style={{ marginTop: 10 }}>
       <div className="dk-main">
       {!page.openNow ? (
@@ -295,6 +318,7 @@ export default async function CookPage({ params, searchParams }: { params: Promi
         </DeskOnly>
       </aside>
       </div>
+      )}
     </PhoneShell>
   );
 }

@@ -26,6 +26,7 @@ import { toNumber } from "@/lib/money";
 import { addDays, dateOnly, riyadhDateString, toDbDate } from "@/lib/time";
 import { ServiceError } from "./errors";
 import { notify, ping } from "./notifications";
+import { dateVar } from "@/server/mail/templates";
 import { deliveryReleasedWhere, prisma, type Db } from "./shared";
 import { deliveryReleasable } from "@/domain/package-day";
 
@@ -226,6 +227,26 @@ export async function withdrawDriverOffers(driverId: number, now: Date = new Dat
   return upd.count;
 }
 
+/**
+ * A suspended driver: the orders assigned to that driver but not yet collected from the kitchen go
+ * back to dispatch. The pending offers are withdrawn, the order loses its driver, and a new wave
+ * starts where waves apply (instant orders, and scheduled or package orders that are ready); the
+ * others show again on the drivers' scheduled page. Orders already on the way stay with the driver.
+ */
+export async function releaseDriverOrders(driverId: number, now: Date = new Date()): Promise<number> {
+  await withdrawDriverOffers(driverId, now);
+  const held = await prisma.order.findMany({ where: { driverId, status: { in: [...DISPATCHABLE] } }, select: { id: true, customerId: true, cookId: true, status: true, orderType: true } });
+  let n = 0;
+  for (const o of held) {
+    const upd = await prisma.order.updateMany({ where: { id: o.id, driverId, status: { in: [...DISPATCHABLE] } }, data: { driverId: null, dispatchState: null } });
+    if (upd.count === 0) continue; // collected or reassigned a moment ago
+    n++;
+    await publish({ type: "order", rooms: [room.order(o.id), room.customer(o.customerId), room.cook(o.cookId), room.driver(driverId), room.admin()], data: { orderId: o.id, status: o.status, event: "driver_released" } });
+    if (o.orderType === "instant" || o.status === "ready") await startDispatch(o.id, now);
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------- Test Lab and status helpers
 
 export interface WavePreview {
@@ -291,7 +312,9 @@ async function announceAssignment(orderId: number, driverId: number): Promise<vo
   const o = await prisma.order.findUnique({ where: { id: orderId }, include: { driver: { select: NAME_SELECT } } });
   if (!o) return;
   await publish({ type: "order", rooms: [room.order(o.id), room.customer(o.customerId), room.cook(o.cookId), room.driver(driverId), room.admin()], data: { orderId: o.id, status: o.status, event: "driver_assigned", driverId } });
-  const when = o.scheduledDate ? `${dateOnly(o.scheduledDate)} ${o.windowStart ?? ""}–${o.windowEnd ?? ""}` : { ar: "الآن", en: "now" };
+  const day = o.scheduledDate ? dateVar(o.scheduledDate) : null;
+  const slot = `${o.windowStart ?? ""}–${o.windowEnd ?? ""}`;
+  const when = day ? { ar: `${day.ar}، ${slot}`, en: `${day.en}, ${slot}` } : { ar: "الآن", en: "now" };
   await notify("customer", o.customerId, "driver_assigned", { id: o.id, driver: o.driver ? displayName(o.driver) : "", when, path: `/orders/${o.id}` });
 }
 

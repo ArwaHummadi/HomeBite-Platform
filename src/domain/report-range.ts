@@ -64,5 +64,16 @@ export function resolveRange(params: RangeParams, today: string, maxDays: number
     from = shift(to, -(maxDays - 1));
     notes.push({ code: "capped", vars: { days: maxDays, from, to } });
   }
-  return { from, to, groupBy, notes };
+  return { from, to, groupBy: fitGroupBy(groupBy, span(from, to)), notes };
+}
+
+/** Longest range drawn day by day, and week by week; a longer one moves to the next grouping. */
+export const MAX_DAYS_BY_DAY = 62;
+export const MAX_DAYS_BY_WEEK = 370;
+
+/** The grouping follows the length of the range, so a chart never gets hundreds of bars. */
+export function fitGroupBy(groupBy: GroupBy, days: number): GroupBy {
+  if (groupBy === "day" && days > MAX_DAYS_BY_DAY) return days > MAX_DAYS_BY_WEEK ? "month" : "week";
+  if (groupBy === "week" && days > MAX_DAYS_BY_WEEK) return "month";
+  return groupBy;
 }

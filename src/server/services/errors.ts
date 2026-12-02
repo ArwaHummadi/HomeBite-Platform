@@ -16,6 +16,8 @@ export type ServiceErrorCode =
   | "already_rated"
   | "payment_pending"
   | "amount_exceeds"
+  // 2026-12 review: an order that is still running is cancelled first, not refunded
+  | "order_running"
   | "offer_taken"
   | "driver_unavailable"
   | "validation"
@@ -36,7 +38,9 @@ export type ServiceErrorCode =
   // A payout above the wallet balance
   | "exceeds_balance"
   // A refund is being processed by another request
-  | "refund_busy";
+  | "refund_busy"
+  // the home cook's account is suspended: nothing new is offered, or (with no grace) nothing is served
+  | "account_suspended";
 
 export class ServiceError extends Error {
   constructor(

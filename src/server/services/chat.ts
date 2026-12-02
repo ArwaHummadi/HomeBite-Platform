@@ -9,6 +9,7 @@ import { fileUrl } from "@/server/providers/storage";
 import { chatAllowed } from "@/server/rate-limit";
 import { ServiceError } from "./errors";
 import { notify } from "./notifications";
+import { cookServing } from "./suspension";
 import { prisma, ACTIVE_STATUSES } from "./shared";
 
 export type ChatThread = { kind: "cook"; customerId: number; cookId: number } | { kind: "order"; orderId: number };
@@ -190,7 +191,8 @@ export async function sendMessage(input: SendInput): Promise<ChatMessage> {
     if (input.senderRole === "cook" && input.senderId !== input.cookId) throw new ServiceError("forbidden");
     const [customer, cook] = await Promise.all([prisma.customer.findUnique({ where: { id: input.customerId }, select: { firstName: true, lastName: true, accountStatus: true } }), prisma.homeCook.findUnique({ where: { id: input.cookId }, select: { kitchenName: true, approvalStatus: true, accountStatus: true } })]);
     if (!customer || !cook) throw new ServiceError("not_found");
-    if (cook.approvalStatus !== "approved" || cook.accountStatus !== "active" || customer.accountStatus !== "active") throw new ServiceError("invalid_state");
+    // a suspended kitchen keeps its chats open while it still serves package holders (grace)
+    if (customer.accountStatus !== "active" || (await cookServing({ id: input.cookId, ...cook })) === "closed") throw new ServiceError("invalid_state");
     thread = { kind: "cook", customerId: input.customerId, cookId: input.cookId };
     recipient = input.senderRole === "customer" ? { role: "cook", id: input.cookId, path: `/cook/chats/${input.customerId}` } : { role: "customer", id: input.customerId, path: `/chats/${input.cookId}` };
     senderName = input.senderRole === "customer" ? displayName(customer) : cook.kitchenName;
@@ -203,7 +205,7 @@ export async function sendMessage(input: SendInput): Promise<ChatMessage> {
   });
   const msg = toMsg(m);
   await publish({ type: "chat", rooms: [threadRoom(thread), room[recipient.role](recipient.id)], data: { thread, message: { ...msg, sentAt: msg.sentAt.toISOString() } } });
-  if (sendEmail) await notify(recipient.role, recipient.id, "chat_message", { name: senderName, preview: body.length > 120 ? body.slice(0, 117) + "…" : body, path: recipient.path });
+  if (sendEmail) await notify(recipient.role, recipient.id, "chat_message", { sender: senderName, preview: body.length > 120 ? body.slice(0, 117) + "…" : body, path: recipient.path });
   return msg;
 }
 

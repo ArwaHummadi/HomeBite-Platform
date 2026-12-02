@@ -9,6 +9,7 @@ import { cookies } from "next/headers";
 import { prisma } from "./db";
 import { secureCookies } from "./env";
 import { passwordFingerprint, REMEMBER_DAYS, type StoredSession } from "./session-rules";
+import { cookGrace } from "./services/suspension";
 
 export type Portal = "customer" | "cook" | "driver" | "admin";
 export const PORTALS: Portal[] = ["customer", "cook", "driver", "admin"];
@@ -66,13 +67,17 @@ export async function hasSessionCookie(portal: Portal): Promise<boolean> {
 }
 
 /** Login columns of an account, for the session checks. */
-export async function sessionAccountRow(portal: Portal, id: number): Promise<{ passwordHash: string; accountStatus: "active" | "suspended" } | null> {
+export async function sessionAccountRow(portal: Portal, id: number): Promise<{ passwordHash: string; accountStatus: "active" | "suspended"; inGrace?: boolean } | null> {
   const select = { passwordHash: true, accountStatus: true } as const;
   switch (portal) {
     case "customer":
       return prisma.customer.findUnique({ where: { id }, select });
-    case "cook":
-      return prisma.homeCook.findUnique({ where: { id }, select });
+    case "cook": {
+      // a suspended cook keeps the session while active package holders are still served
+      const row = await prisma.homeCook.findUnique({ where: { id }, select });
+      if (!row || row.accountStatus !== "suspended") return row;
+      return { ...row, inGrace: (await cookGrace(id)).inGrace };
+    }
     case "driver":
       return prisma.driver.findUnique({ where: { id }, select });
     case "admin":

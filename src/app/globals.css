@@ -713,3 +713,9 @@ body:has(.app-phone.with-tabs):has(.cart-bar) .toasts:not(.desk){bottom:calc(var
 .win-row b{min-width:44px}
 .win-row label{display:flex;align-items:center;gap:5px;white-space:nowrap}
 .win-row select.in{width:auto;min-width:0;padding:8px 10px}
+
+/* 2026-12 review: a chart never widens its page; it scrolls inside its card */
+.bars-scroll{overflow-x:auto;max-width:100%;overscroll-behavior-x:contain;padding-bottom:4px}
+.bars-scroll .bars div{flex:1 0 18px}
+/* a red chip is a chip, not the radio dot that shares the class name */
+.chip.rd{width:auto;height:auto;border:0;border-radius:999px;flex:initial}

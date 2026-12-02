@@ -7,11 +7,13 @@ import type { FeaturedStatus, PaymentMethod, PaymentStatus } from "@prisma/clien
 import { audit, clientIp } from "@/server/audit";
 import { getSettings } from "@/server/settings";
 import { num } from "@/domain/settings";
-import { round2, toNumber } from "@/lib/money";
-import { addDays, dateOnly, riyadhDateString, toDbDate } from "@/lib/time";
+import { dateVar, phrasePair } from "@/server/mail/templates";
+import { fmtAmount, round2, toNumber } from "@/lib/money";
+import { addDays, dateOnly, diffDays, riyadhDateString, toDbDate } from "@/lib/time";
 import { ServiceError } from "./errors";
 import { notify } from "./notifications";
 import { createPayment, startCardPayment } from "./payments";
+import { createPendingRefund } from "./refunds";
 import { prisma } from "./shared";
 
 export interface FeaturedRow {
@@ -83,7 +85,8 @@ export async function featuredStartFor(cookId: number): Promise<{ start: string;
 export async function buyFeatured(cookId: number, weeks: number): Promise<{ featuredId: number; paymentId: number; redirectUrl: string }> {
   if (!Number.isInteger(weeks) || weeks < 1 || weeks > 4) throw new ServiceError("validation", { field: "weeks", code: "range" });
   const cook = await prisma.homeCook.findUnique({ where: { id: cookId } });
-  if (!cook || cook.approvalStatus !== "approved" || cook.accountStatus !== "active") throw new ServiceError("forbidden");
+  if (!cook || cook.approvalStatus !== "approved") throw new ServiceError("forbidden");
+  if (cook.accountStatus !== "active") throw new ServiceError("account_suspended"); // no new ad while suspended, grace or not
   const { amount } = await featuredPrice(weeks);
   // a new ad starts after the one that is running (never overlapping)
   const { start } = await featuredStartFor(cookId);
@@ -115,7 +118,7 @@ export async function activateFeatured(featuredId: number): Promise<void> {
   const updated = await prisma.featuredSubscription.updateMany({ where: { id: featuredId, status: "pending" }, data: { status: "active" } });
   if (updated.count === 0) return;
   const f = await prisma.featuredSubscription.findUnique({ where: { id: featuredId } });
-  if (f) await notify("cook", f.cookId, "featured_activated", { from: dateOnly(f.startDate), to: dateOnly(f.endDate), path: "/cook/featured" });
+  if (f) await notify("cook", f.cookId, "featured_activated", { from: dateVar(f.startDate), to: dateVar(f.endDate), path: "/cook/featured" });
 }
 
 /** Cooks listed first right now (D2 I.5 step 1). */
@@ -141,7 +144,9 @@ export async function adminList(limit = 200): Promise<FeaturedRow[]> {
  */
 export async function adminCreate(adminId: number, cookId: number, startDate: string, endDate: string): Promise<FeaturedRow> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || endDate < startDate) throw new ServiceError("validation", { field: "endDate", code: "dates" });
-  if (!(await prisma.homeCook.findUnique({ where: { id: cookId } }))) throw new ServiceError("not_found");
+  const owner = await prisma.homeCook.findUnique({ where: { id: cookId }, select: { accountStatus: true } });
+  if (!owner) throw new ServiceError("not_found");
+  if (owner.accountStatus !== "active") throw new ServiceError("account_suspended"); // no free ad for a suspended kitchen
   const f = await prisma.$transaction(async (tx) => {
     const clash = await tx.featuredSubscription.findFirst({ where: { cookId, ...HOLDS_DATES, startDate: { lte: toDbDate(endDate) }, endDate: { gte: toDbDate(startDate) } }, orderBy: { endDate: "desc" }, select: { endDate: true } });
     if (clash) throw new ServiceError("featured_overlap", { until: dateOnly(clash.endDate) });
@@ -149,18 +154,40 @@ export async function adminCreate(adminId: number, cookId: number, startDate: st
     return tx.featuredSubscription.create({ data: { cookId, startDate: toDbDate(startDate), endDate: toDbDate(endDate), amount: 0, status: "active", paymentId: p.id }, include });
   });
   audit({ event: "featured.create", actor: { role: "admin", id: adminId }, ip: await clientIp(), target: { type: "featured", id: f.id }, after: { cookId, startDate, endDate, amount: 0, free: true, paymentId: f.paymentId } });
-  await notify("cook", cookId, "featured_activated", { from: startDate, to: endDate, path: "/cook/featured" });
+  await notify("cook", cookId, "featured_activated", { from: dateVar(startDate), to: dateVar(endDate), path: "/cook/featured" });
   return toRow(f);
 }
 
-/** Admin ends a subscription early: status cancelled, end date today. */
-export async function adminEnd(adminId: number, id: number): Promise<FeaturedRow> {
-  const before = await prisma.featuredSubscription.findUnique({ where: { id } });
+/** Days of a paid ad not shown yet: from tomorrow (or its first day) to its last day. */
+export function remainingAdRefund(amount: number, startDate: string, endDate: string, today: string): number {
+  const total = diffDays(startDate, endDate) + 1;
+  const firstUnused = startDate > today ? startDate : addDays(today, 1);
+  const unused = Math.max(0, diffDays(firstUnused, endDate) + 1);
+  if (total <= 0 || unused <= 0) return 0;
+  return round2((amount * Math.min(unused, total)) / total);
+}
+
+/**
+ * Admin ends a subscription early: status cancelled, end date today. The reason goes to the cook's
+ * e-mail and the audit log (it is not stored on the ad). A paid ad gets a pending refund for the
+ * days it will not be shown; a payment still unpaid is closed so it can no longer be paid.
+ */
+export async function adminEnd(adminId: number, id: number, reason = ""): Promise<FeaturedRow> {
+  const before = await prisma.featuredSubscription.findUnique({ where: { id }, include: { payment: { include: { refunds: { select: { amount: true, status: true } } } } } });
   if (!before) throw new ServiceError("not_found");
   if (before.status !== "active" && before.status !== "pending") throw new ServiceError("invalid_state");
   const today = riyadhDateString();
   const f = await prisma.featuredSubscription.update({ where: { id }, data: { status: "cancelled", endDate: dateOnly(before.endDate) < today ? before.endDate : toDbDate(today) }, include });
-  audit({ event: "featured.end", actor: { role: "admin", id: adminId }, ip: await clientIp(), target: { type: "featured", id }, before: { status: before.status, endDate: dateOnly(before.endDate) }, after: { status: "cancelled", endDate: dateOnly(f.endDate) } });
+  let refund = 0;
+  const pay = before.payment;
+  if (pay?.status === "pending") await prisma.payment.updateMany({ where: { id: pay.id, status: "pending" }, data: { status: "failed" } });
+  else if (pay && pay.method === "card" && (pay.status === "paid" || pay.status === "partially_refunded")) {
+    const left = round2(toNumber(pay.amount) - pay.refunds.filter((r) => r.status !== "failed").reduce((s, r) => s + toNumber(r.amount), 0));
+    refund = Math.min(left, remainingAdRefund(toNumber(pay.amount), dateOnly(before.startDate), dateOnly(before.endDate), today));
+    if (refund > 0) await createPendingRefund(null, { paymentId: pay.id, amount: refund, reason: "ad_ended" });
+  }
+  audit({ event: "featured.end", actor: { role: "admin", id: adminId }, ip: await clientIp(), target: { type: "featured", id }, before: { status: before.status, endDate: dateOnly(before.endDate) }, after: { status: "cancelled", endDate: dateOnly(f.endDate), reason: reason.trim(), refund } });
+  await notify("cook", before.cookId, "featured_ended", { date: dateVar(today), reason: reason.trim() || phrasePair("mail.reason.unspecified"), refund: refund > 0 ? { ar: `أُنشئ طلب استرداد بمبلغ ${fmtAmount(refund)} ر.س عن الأيام المتبقية.`, en: `A refund of SAR ${fmtAmount(refund)} was created for the remaining days.` } : "", path: "/cook/featured" });
   return toRow(f);
 }
 

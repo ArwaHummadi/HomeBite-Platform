@@ -112,8 +112,51 @@ at `/cook/login` with one of the example cooks, for example `khatoon.kitchen@mai
 | `/cook/ratings` | Ratings from customers |
 | `/cook/settings` | Kitchen details, location and password |
 
-The links to chats and notifications do not open yet. Those pages, and the driver and administrator
-pages, are the next parts of the project.
+## The driver side
+
+Drivers have their own pages under `/driver`, made for a phone screen. A new driver registers at
+`/driver/register` and waits for the administrator's approval. To try the pages, sign in at
+`/driver/login` with one of the example drivers, for example `khalid.alharbi@mail.com`.
+
+| Page | What it does |
+|---|---|
+| `/driver` | Home: available or not, and the current delivery |
+| `/driver/offers` | Delivery offers to accept or refuse |
+| `/driver/orders/[id]` | One delivery: the kitchen, the customer, the map link and the PIN entry |
+| `/driver/scheduled` | Deliveries booked for a later time |
+| `/driver/history` | Past deliveries |
+| `/driver/wallet` | Delivery earnings |
+| `/driver/account` | The driver's details and password |
+
+When an order is ready, the website offers it to the nearest available drivers first. If nobody
+accepts, it offers it to more drivers. The driver's phone sends its location while a delivery is on
+the way, so the customer can follow it.
+
+## Chat and notifications
+
+The customer can chat with the cook and with the driver of an order. Each side has a chats page
+(`/chats`, `/cook/chats`, `/driver/chats`) and a notifications page (`/notifications`,
+`/cook/notifications`, `/driver/notifications`). New messages and order updates appear without
+refreshing the page.
+
+## The worker
+
+Some jobs do not belong to a page: sending the next round of driver offers, cancelling an order
+nobody accepted in time, reminders, and ending a package when its time is over. A second small
+program, the worker (`src/worker`), does these jobs. `npm run dev` starts the website and the worker
+together.
+
+## Testing tools
+
+These tools exist only on our computers, never on a real website:
+
+- `/dev/mail` shows the e-mails the website would send (for example the password reset link), so no
+  real e-mail is needed.
+- `/testlab` is the Test Lab. From it we can sign in as any example account, move the example
+  drivers on a map, offer an order to drivers, skip a waiting time, see the e-mails and the card
+  payments, and start again with fresh example data.
+
+The administrator pages are the next part of the project.
 
 ## Database commands
 
@@ -136,11 +179,14 @@ prisma/
   seed/data.ts         the cities and the example data
 scripts/setup.ts       the npm run setup command
 server.ts              starts the website
+src/worker/            the worker: jobs that run in the background
 src/
   app/                 the pages of the website
   components/          parts of pages used in more than one place (forms, buttons, navigation)
   components/customer/ the cart, the menu list, the address picker and other customer parts
   components/cook/     parts of the cook pages (registration steps, switches, PIN entry)
+  components/driver/   parts of the driver pages (offers, location sharing, PIN entry)
+  components/testlab/  the Test Lab screens
   domain/              the rules of the platform (settings, statuses, fees, limits)
   i18n/                the Arabic and English texts
   lib/                 small helpers (money, time, validation)

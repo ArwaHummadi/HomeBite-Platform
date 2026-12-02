@@ -59,3 +59,12 @@ export function clampLimit(limit: number | undefined, def = 50, max = 500): numb
   if (!limit || !Number.isFinite(limit)) return def;
   return Math.max(1, Math.min(max, Math.floor(limit)));
 }
+
+/** Prefix of a refund failure that came from the payment provider (it can be tried again). */
+export const GATEWAY_FAILURE_PREFIX = "gateway:";
+
+/**
+ * Refunds that still wait for the administrator: pending ones, and ones that failed at the payment
+ * provider (they can be tried again or rejected, so they must not drop out of sight).
+ */
+export const OPEN_REFUND_WHERE: Prisma.RefundWhereInput = { OR: [{ status: "pending" }, { status: "failed", failureReason: { startsWith: GATEWAY_FAILURE_PREFIX } }] };

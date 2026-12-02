@@ -7,6 +7,7 @@ import { publish, room } from "@/server/events";
 import { sendMail } from "@/server/providers/mail";
 import { buildMail, type MailKind, type MailVars } from "@/server/mail/templates";
 import { ServiceError } from "./errors";
+import { cookGrace } from "./suspension";
 import { displayName } from "@/domain/names";
 import { clampLimit, cookVisibleOrderWhere, orderDayWhere, prisma, CAPACITY_STATUSES, type Db } from "./shared";
 import { dayCapacity } from "@/domain/capacity";
@@ -31,6 +32,19 @@ async function recipient(db: Db, role: NotifyRole, id: number): Promise<Recipien
   return db.driver.findUnique({ where: { id }, select });
 }
 
+/** Notices a locked account still receives: the suspension itself, reactivation, and money notices. */
+function reachesLocked(kind: MailKind): boolean {
+  return kind === "account_suspended" || kind === "cook_suspended_grace" || kind === "account_reactivated" || kind === "payout_recorded" || kind === "wallet_adjustment" || kind.startsWith("refund_");
+}
+
+/** True when the account cannot log in: suspended, and for a home cook with no grace left (suspension.ts). */
+async function lockedOut(db: Db, role: NotifyRole, id: number): Promise<boolean> {
+  const select = { accountStatus: true } as const;
+  const acc = role === "customer" ? await db.customer.findUnique({ where: { id }, select }) : role === "cook" ? await db.homeCook.findUnique({ where: { id }, select }) : await db.driver.findUnique({ where: { id }, select });
+  if (!acc || acc.accountStatus !== "suspended") return false;
+  return role === "cook" ? !(await cookGrace(id)).inGrace : true;
+}
+
 /**
  * Sends one notification: e-mail built from the templates in the recipient's language plus a
  * live "notification" event. `vars.path` is the page the e-mail button opens. Never throws.
@@ -43,6 +57,7 @@ export async function notify(role: NotifyRole, id: number, kind: MailKind, vars:
     try {
       const r = await recipient(db, role, id);
       if (!r) return;
+      if (!reachesLocked(kind) && (await lockedOut(db, role, id))) return; // the account cannot open the links
       const mail = buildMail(kind, r.preferredLanguage, { ...vars, name: r.firstName });
       await sendMail({ to: r.email, subject: mail.subject, html: mail.html, text: mail.text, tag: `notify.${kind}` });
       await publish({ type: "notification", rooms: [room[role](id)], data: { kind, ...vars } });
@@ -61,6 +76,54 @@ export async function notify(role: NotifyRole, id: number, kind: MailKind, vars:
     }
   }
   if (!deferred) await work();
+}
+
+/** Runs the work after the response when inside a request, right away otherwise (worker, scripts). */
+async function runDeferred(work: () => Promise<void>): Promise<void> {
+  try {
+    after(work);
+  } catch {
+    // not inside a request: after() is not available
+    await work();
+  }
+}
+
+/**
+ * One e-mail to a known address (no account lookup), in that person's language. Used for accounts
+ * outside notify()'s three roles and for security notices. Never throws.
+ */
+export async function mailAccount(to: { email: string; firstName: string; preferredLanguage: "ar" | "en" }, kind: MailKind, vars: MailVars & { path?: string } = {}): Promise<void> {
+  await runDeferred(async () => {
+    try {
+      const mail = buildMail(kind, to.preferredLanguage, { ...vars, name: to.firstName });
+      await sendMail({ to: to.email, subject: mail.subject, html: mail.html, text: mail.text, tag: `notify.${kind}` });
+    } catch (err) {
+      logError(`notify.${kind}`, err);
+    }
+  });
+}
+
+/**
+ * Sends one e-mail to every active administrator, each in their own language, and refreshes the
+ * open administrator pages. `vars.path` is the admin page the button opens. Never throws.
+ */
+export async function notifyAdmins(kind: MailKind, vars: MailVars & { path?: string } = {}): Promise<void> {
+  await runDeferred(async () => {
+    try {
+      const admins = await prisma.admin.findMany({ where: { accountStatus: "active" }, select: { email: true, firstName: true, preferredLanguage: true } });
+      for (const a of admins) {
+        try {
+          const mail = buildMail(kind, a.preferredLanguage, { ...vars, name: a.firstName });
+          await sendMail({ to: a.email, subject: mail.subject, html: mail.html, text: mail.text, tag: `notify.${kind}` });
+        } catch (err) {
+          logError(`notify.${kind}`, err);
+        }
+      }
+      await publish({ type: "refresh", rooms: [room.admin()], data: { event: kind } });
+    } catch (err) {
+      logError(`notify.${kind}`, err);
+    }
+  });
 }
 
 /** Live event only (no e-mail), for repeated or minor updates. */

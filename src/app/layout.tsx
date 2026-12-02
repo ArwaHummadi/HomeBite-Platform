@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { getLocale } from "@/i18n/server";
 import { dirOf } from "@/i18n/config";
+import { appEnv, testingToolsEnabled } from "@/server/env";
+import TestLabMount from "@/components/testlab/TestLabMount";
 
 // Every page is rendered on each request (they read the session, the language and the settings).
 // Without this, `next build` tries to pre-render some pages and needs the database, which the
@@ -30,6 +32,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang={locale} dir={dirOf(locale)} data-scroll-behavior="smooth">
       <body>
         {children}
+        {/* The Test Lab launcher, development and test only (nothing in production) */}
+        {testingToolsEnabled() ? <TestLabMount env={appEnv()} /> : null}
       </body>
     </html>
   );

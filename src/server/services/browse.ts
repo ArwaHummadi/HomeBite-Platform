@@ -136,6 +136,8 @@ export interface RatingView {
 }
 
 export interface CookPage {
+  /** the account is suspended: the page says "temporarily closed" and nothing can be ordered or bought */
+  closedTemporarily: boolean;
   id: number;
   slug: string;
   kitchenName: string;
@@ -163,7 +165,10 @@ export interface CookPage {
   laterSlots: OrderSlot[];
 }
 
-/** Kitchen page (D2 I.5 step 2). Pending, rejected or suspended cooks are not found. */
+/**
+ * Kitchen page (D2 I.5 step 2). Pending or rejected cooks are not found. A suspended cook is shown
+ * as "temporarily closed": no opening time, no slots, not featured (it stays out of every list).
+ */
 export async function getCookPage(slug: string, customerId?: number | null, latLng?: LatLng | null): Promise<CookPage> {
   const c = await prisma.homeCook.findUnique({
     where: { slug },
@@ -174,7 +179,8 @@ export async function getCookPage(slug: string, customerId?: number | null, latL
       packages: { where: { isActive: true }, include: { meals: { include: { meal: { include: { days: true } } } } }, orderBy: { id: "asc" } },
     },
   });
-  if (!c || c.approvalStatus !== "approved" || c.accountStatus !== "active") throw new ServiceError("not_found");
+  if (!c || c.approvalStatus !== "approved") throw new ServiceError("not_found");
+  const suspended = c.accountStatus !== "active";
   const [customer, featuredIds, settings, ratingRows, ratingCount] = await Promise.all([
     customerId ? prisma.customer.findUnique({ where: { id: customerId }, select: { allergies: true } }) : null,
     activeFeaturedCookIds(),
@@ -186,11 +192,11 @@ export async function getCookPage(slug: string, customerId?: number | null, latL
   const todayWeekday = new Date(today + "T00:00:00Z").getUTCDay();
   const pos: LatLng = { lat: toNumber(c.latitude), lng: toNumber(c.longitude) };
   const distance = latLng ? round2(haversineKm(latLng, pos)) : null;
-  const openNow = cookOpenNow(c, c.workingHours);
+  const openNow = !suspended && cookOpenNow(c, c.workingHours);
   const [left, nextOpening, laterSlots] = await Promise.all([
     portionsLeftOn(prisma, c.meals, today),
-    openNow ? null : nextOpeningFor(prisma, c),
-    openNow ? [] : bookableSlotsFor(prisma, c, settings, new Date(), c.meals),
+    openNow || suspended ? null : nextOpeningFor(prisma, c),
+    openNow || suspended ? [] : bookableSlotsFor(prisma, c, settings, new Date(), c.meals),
   ]);
   const meals: MealView[] = [];
   for (const m of c.meals) {
@@ -213,6 +219,7 @@ export async function getCookPage(slug: string, customerId?: number | null, latL
     });
   }
   return {
+    closedTemporarily: suspended,
     id: c.id,
     slug: c.slug,
     kitchenName: c.kitchenName,
@@ -226,7 +233,7 @@ export async function getCookPage(slug: string, customerId?: number | null, latL
     openNow,
     avgRating: toNumber(c.avgRating),
     ratingCount,
-    featured: featuredIds.includes(c.id),
+    featured: !suspended && featuredIds.includes(c.id),
     distanceKm: distance === null ? null : roundKm(distance),
     withinRadius: distance === null ? null : distance <= num(settings, "customer_search_radius_km"),
     dailyCapacity: c.dailyCapacity,

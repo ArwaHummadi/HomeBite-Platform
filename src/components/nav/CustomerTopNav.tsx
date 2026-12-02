@@ -73,11 +73,11 @@ function TopNav({ loggedIn, name, unreadNotifications, unreadChats }: CustomerNa
         </Link>
         {loggedIn ? (
           <>
-            <Link href="/notifications" className="iconbtn" aria-label={t("common.notifications")}>
+            <Link href="/notifications" className={`iconbtn ${isTabOn(path, { href: "/notifications", icon: "bell", label: "" }) ? "g" : ""}`.trim()} aria-label={t("common.notifications")} aria-current={isTabOn(path, { href: "/notifications", icon: "bell", label: "" }) ? "page" : undefined}>
               <Icon name="bell" />
               {unreadNotifications ? <i className="dot" /> : null}
             </Link>
-            <Link href="/account" className="cnav-me" aria-label={t("common.account")} aria-current={isTabOn(path, { href: "/account", icon: "user", label: "", match: ["/notifications"] }) ? "page" : undefined}>
+            <Link href="/account" className="cnav-me" aria-label={t("common.account")} aria-current={isTabOn(path, { href: "/account", icon: "user", label: "" }) ? "page" : undefined}>
               <Avatar name={name} size={40} />
             </Link>
           </>

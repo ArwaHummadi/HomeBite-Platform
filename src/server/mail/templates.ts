@@ -4,6 +4,7 @@
 import { translate, type Locale } from "@/i18n/config";
 import { mailMessages } from "@/i18n/messages/mail";
 import { appUrl } from "@/server/url";
+import { fmtDate } from "@/lib/time";
 
 export type MailKind =
   // customer
@@ -13,6 +14,8 @@ export type MailKind =
   | "order_ready"
   | "order_on_the_way"
   | "order_delivered"
+  // self-pickup: the customer collected the order at the kitchen (no driver to rate)
+  | "order_picked_up"
   | "order_cancelled"
   | "driver_assigned"
   | "no_driver"
@@ -26,6 +29,8 @@ export type MailKind =
   | "day_fee_unpaid"
   // cook
   | "new_order"
+  // a day booked from a package: no amount, the meal is prepaid by the package
+  | "new_package_order"
   | "order_switched_pickup"
   | "order_timeout"
   | "capacity_full"
@@ -34,15 +39,34 @@ export type MailKind =
   // One package day switched between delivery and pickup
   | "booking_method_changed"
   | "featured_activated"
+  // 2026-12 review: refunds and their source, a package stopped by the administrator, an ad ended
+  | "refund_created"
+  | "refund_rejected"
+  | "refund_succeeded_cash"
+  | "refund_charged"
+  | "package_cancelled"
+  | "featured_ended"
+  // driver: an accepted delivery was cancelled, switched to pickup, or moved to another day
+  | "delivery_cancelled"
+  | "delivery_rescheduled"
   // cook and driver
+  | "application_received"
   | "account_approved"
   | "account_rejected"
   | "account_suspended"
+  // suspension with a computed grace: the cook (last day of service) and each active package holder
+  | "cook_suspended_grace"
+  | "kitchen_closing"
   | "account_reactivated"
   | "payout_recorded"
   | "wallet_adjustment"
   // every portal (the reset link mail uses the same layout)
-  | "password_reset";
+  | "password_reset"
+  | "password_changed"
+  // administrators (notifyAdmins)
+  | "admin_new_application"
+  | "admin_pending_refund"
+  | "admin_refund_failed";
 
 /** A placeholder value; a {ar, en} pair is resolved in the recipient's language. */
 export type MailVar = string | number | { ar: string; en: string };
@@ -74,10 +98,21 @@ export function phrasePair(key: string, vars: MailVars = {}): { ar: string; en: 
   return { ar: mailPhrase(key, "ar", vars), en: mailPhrase(key, "en", vars) };
 }
 
+/** A date (YYYY-MM-DD or Date) written in words in both languages: weekday, day and month. */
+export function dateVar(date: string | Date): { ar: string; en: string } {
+  const opts: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
+  return { ar: fmtDate(date, "ar", opts), en: fmtDate(date, "en", opts) };
+}
+
+/** Two both-language phrases joined into one (an empty side is skipped). */
+export function joinPairs(a: { ar: string; en: string }, b: { ar: string; en: string }): { ar: string; en: string } {
+  return { ar: [a.ar, b.ar].filter(Boolean).join(" "), en: [a.en, b.en].filter(Boolean).join(" ") };
+}
+
 /** Cancel/reject reasons stored as codes are shown as sentences; free text is shown as typed. */
 export function reasonVar(reason: string | null | undefined): MailVar {
   const code = reason ?? "";
-  const known = ["timeout", "payment_timeout", "customer", "switched_to_pickup", "order_rejected", "cook"];
+  const known = ["timeout", "payment_timeout", "customer", "switched_to_pickup", "order_rejected", "cook", "cook_suspended", "package_cancelled"];
   return known.includes(code) ? phrasePair(`mail.reason.${code}`) : code || phrasePair("mail.reason.unspecified");
 }
 

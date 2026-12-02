@@ -181,8 +181,7 @@ export const customerMessages = defineMessages({
   "cust.orders.readyTitle": { ar: "الطلب جاهز وبانتظار السائق", en: "Your order is ready and is waiting for the driver" },
   "cust.orders.readyPickupTitle": { ar: "الطلب جاهز للاستلام", en: "Your order is ready for pickup" },
   "cust.orders.noDriverYet": { ar: "نبحث عن سائق قريب…", en: "Looking for a nearby driver…" },
-  "cust.orders.pendingPrompt": { ar: "لم ترد الأسرة على الطلب بعد. الانتظار أو إلغاء الطلب؟", en: "The kitchen has not answered yet. Do you wait or cancel the order?" },
-  "cust.orders.wait": { ar: "سأنتظر", en: "I will wait" },
+  "cust.orders.pendingPrompt": { ar: "لم تردّ الأسرة على الطلب بعد. يمكن مواصلة الانتظار، ويبقى إلغاء الطلب متاحاً ما دام لم يُقبل.", en: "The kitchen has not answered yet. You can keep waiting, and the order can still be cancelled as long as it has not been accepted." },
   "cust.orders.cancelOrder": { ar: "إلغاء الطلب", en: "Cancel the order" },
   "cust.orders.cancelTitle": { ar: "إلغاء الطلب؟", en: "Cancel the order?" },
   "cust.orders.cancelText": { ar: "سيُلغى الطلب #{id} من {cook}.", en: "Your order #{id} from {cook} will be cancelled." },
@@ -205,6 +204,10 @@ export const customerMessages = defineMessages({
   "cust.reason.payment_timeout": { ar: "لم يكتمل الدفع خلال المهلة", en: "The payment was not completed in time" },
   "cust.reason.switched_to_pickup": { ar: "تحويل الطلب إلى استلام بنفسي", en: "Switched to self-pickup" },
   "cust.reason.cook": { ar: "قرار الأسرة", en: "The kitchen's decision" },
+  "cust.reason.cook_suspended": { ar: "المطبخ مغلق مؤقتاً", en: "The kitchen is temporarily closed" },
+  "cust.suspended.title": { ar: "المطبخ مغلق مؤقتاً", en: "This kitchen is temporarily closed" },
+  "cust.suspended.text": { ar: "لا يستقبل المطبخ طلبات جديدة ولا مشتريات باقات في الوقت الحالي. الباقات الفعّالة تبقى صالحة حتى تاريخ انتهائها.", en: "The kitchen takes no new orders and no new package purchases for now. Active packages stay valid until they expire." },
+  "cust.suspended.others": { ar: "تصفّح مطابخ أخرى", en: "Browse other kitchens" },
 
   // rating (D3 4-8, 4-9)
   "cust.rate.title": { ar: "تقييم الطلب", en: "Rate the order" },
@@ -378,6 +381,7 @@ export const customerMessages = defineMessages({
   // service error codes (ARCHITECTURE "Errors")
   "err.not_found": { ar: "تعذّر العثور على المطلوب. قد يكون قد حُذف أو لم يعد متاحاً؛ يُرجى العودة إلى الصفحة الرئيسية.", en: "We could not find it. It may have been removed or is no longer available; please go back to the home page." },
   "err.forbidden": { ar: "هذا الإجراء غير متاح لهذا الحساب. يُرجى تسجيل الدخول بالحساب المناسب.", en: "This action is not available for this account. Please log in with the right account." },
+  "err.account_suspended": { ar: "المطبخ مغلق مؤقتاً ولا يستقبل طلبات أو حجوزات جديدة.", en: "The kitchen is temporarily closed and takes no new orders or bookings." },
   "err.invalid_state": { ar: "تغيّرت حالة الطلب أو الحجز ولم يعد هذا الإجراء ممكناً. يُرجى تحديث الصفحة ومراجعة الحالة الحالية.", en: "The status of the order or booking has changed, so this action is no longer possible. Refresh the page and check the current status." },
   "err.capacity_full": { ar: "اكتملت طاقة الأسرة لهذا اليوم.", en: "The kitchen is full for this day." },
   "err.cook_closed": { ar: "المطبخ مغلق الآن، ويمكن الطلب لوقت لاحق.", en: "The kitchen is closed now; an order for a later time is possible." },

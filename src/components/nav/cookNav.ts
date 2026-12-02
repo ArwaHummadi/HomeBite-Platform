@@ -20,6 +20,7 @@ export function cookNav(t: TFunction, badges?: CookBadges): NavItem[] {
     { href: "/cook/wallet", icon: "wallet", label: t("cook.nav.wallet") },
     { href: "/cook/reports", icon: "chart", label: t("cook.nav.reports") },
     { href: "/cook/chats", icon: "chat", label: t("cook.nav.chats"), badge: badges?.chats || undefined },
+    { href: "/cook/ratings", icon: "star", label: t("cook.ratings.title") },
     { href: "/cook/featured", icon: "ads", label: t("cook.nav.featured") },
     { href: "/cook/settings", icon: "gear", label: t("cook.nav.settings") },
   ];

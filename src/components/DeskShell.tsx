@@ -26,7 +26,8 @@ export default function DeskShell({
   /** the portal's logout confirmation page and the link's label (shown next to the language switch) */
   logout?: { href: string; label: string };
   nav: NavItem[];
-  me: { name: string; sub: string; avatar?: string | null };
+  /** `href`: the account page that the picture and the name open (the cook's "My account") */
+  me: { name: string; sub: string; avatar?: string | null; href?: string };
   title?: ReactNode;
   intro?: ReactNode;
   actions?: ReactNode;
@@ -57,12 +58,24 @@ export default function DeskShell({
             </nav>
           ) : null}
           <div className="me" style={logout ? { marginTop: 0 } : undefined}>
-            <Avatar name={me.name} src={me.avatar ?? undefined} />
-            <div style={{ minWidth: 0 }}>
-              <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{me.name}</b>
-              <small>{me.sub}</small>
-            </div>
-            <span className="sp" />
+            {me.href ? (
+              <Link href={me.href} data-testid="desk-account" style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1, color: "inherit", textDecoration: "none" }}>
+                <Avatar name={me.name} src={me.avatar ?? undefined} />
+                <div style={{ minWidth: 0 }}>
+                  <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{me.name}</b>
+                  <small>{me.sub}</small>
+                </div>
+              </Link>
+            ) : (
+              <>
+                <Avatar name={me.name} src={me.avatar ?? undefined} />
+                <div style={{ minWidth: 0 }}>
+                  <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{me.name}</b>
+                  <small>{me.sub}</small>
+                </div>
+                <span className="sp" />
+              </>
+            )}
             <LangSwitch />
           </div>
         </aside>

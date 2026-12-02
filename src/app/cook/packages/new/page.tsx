@@ -1,6 +1,7 @@
 // Add a package (D2 "Add Package").
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Icon } from "@/components/icons";
 import { int } from "@/domain/settings";
 import { getT } from "@/i18n/server";
@@ -20,6 +21,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function NewPackagePage() {
   const cook = await requireApprovedCook("/cook/packages/new");
+  if (cook.accountStatus === "suspended") redirect("/cook/packages"); // no new package while suspended
   const { t, locale } = await getT(cookMessages);
   const [meals, badges, settings] = await Promise.all([listCookMeals(cook.id), cookBadges(cook.id), getSettings()]);
   return (

@@ -34,9 +34,12 @@ export default async function CookPackagesPage() {
       intro={t("cook.packages.intro")}
       badges={badges}
       actions={
-        <Link className="btn g lg" href="/cook/packages/new">
-          <Icon name="plus" /> {t("cook.packages.addPackage")}
-        </Link>
+        // no new package while the account is suspended (existing package holders are still served)
+        cook.accountStatus === "suspended" ? undefined : (
+          <Link className="btn g lg" href="/cook/packages/new">
+            <Icon name="plus" /> {t("cook.packages.addPackage")}
+          </Link>
+        )
       }
     >
       <div className="glass mb" style={{ padding: "8px 18px" }}>

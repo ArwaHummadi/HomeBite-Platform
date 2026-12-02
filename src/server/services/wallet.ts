@@ -169,21 +169,30 @@ export interface SettlementRange {
 export async function settlementRows(range: SettlementRange): Promise<{ cooks: SettlementRow[]; drivers: SettlementRow[] }> {
   const start = riyadhDateTime(range.from, "00:00");
   const end = riyadhDateTime(addDays(range.to, 1), "00:00");
-  const [cooks, drivers, txAll, txPeriod, delivered] = await Promise.all([
+  const [cooks, drivers, txAll, txPeriod, delivered, packages] = await Promise.all([
     prisma.homeCook.findMany({ where: { approvalStatus: "approved" }, select: { id: true, kitchenName: true } }),
     prisma.driver.findMany({ where: { approvalStatus: "approved" }, select: { id: true, firstName: true, lastName: true } }),
     prisma.walletTransaction.findMany({ select: { cookId: true, driverId: true, amount: true } }),
     prisma.walletTransaction.findMany({ where: { createdAt: { gte: start, lt: end } }, select: { cookId: true, driverId: true, type: true, amount: true } }),
     prisma.order.findMany({ where: { status: "delivered", deliveredAt: { gte: start, lt: end } }, select: { cookId: true, driverId: true, subtotal: true, commissionAmount: true, deliveryFee: true, orderType: true } }),
+    // a package counts once, on the day its cook was credited (the sales rule of the reports)
+    prisma.packagePurchase.findMany({ where: { cookCreditedAt: { gte: start, lt: end } }, select: { mealsAmount: true, commissionAmount: true, package: { select: { cookId: true } } } }),
   ]);
   const build = (party: WalletParty, id: number, name: string): SettlementRow => {
     const mine = (r: { cookId: number | null; driverId: number | null }) => (party === "cook" ? r.cookId === id : r.driverId === id);
     const period = txPeriod.filter(mine);
     const sum = (types: WalletTxType[]) => round2(period.filter((r) => types.includes(r.type)).reduce((s, r) => s + toNumber(r.amount), 0));
     const orders = delivered.filter(mine);
-    const gross = party === "cook" ? round2(orders.filter((o) => o.orderType !== "package").reduce((s, o) => s + toNumber(o.subtotal), 0)) : round2(orders.reduce((s, o) => s + toNumber(o.deliveryFee), 0));
+    const packs = party === "cook" ? packages.filter((p) => p.package.cookId === id) : [];
+    const gross =
+      party === "cook"
+        ? round2(orders.filter((o) => o.orderType !== "package").reduce((s, o) => s + toNumber(o.subtotal), 0) + packs.reduce((s, p) => s + toNumber(p.mealsAmount), 0))
+        : round2(orders.reduce((s, o) => s + toNumber(o.deliveryFee), 0));
     const credits = party === "cook" ? sum(["order_credit", "package_credit"]) : sum(["delivery_credit"]);
-    const deductions = party === "cook" ? round2(orders.filter((o) => o.orderType !== "package").reduce((s, o) => s + toNumber(o.commissionAmount), 0)) : round2(gross - credits);
+    const deductions =
+      party === "cook"
+        ? round2(orders.filter((o) => o.orderType !== "package").reduce((s, o) => s + toNumber(o.commissionAmount), 0) + packs.reduce((s, p) => s + toNumber(p.commissionAmount), 0))
+        : round2(gross - credits);
     return {
       party,
       id,
@@ -203,6 +212,42 @@ export async function settlementRows(range: SettlementRange): Promise<{ cooks: S
     cooks: cooks.map((c) => build("cook", c.id, c.kitchenName)),
     drivers: drivers.map((d) => build("driver", d.id, displayName(d))),
   };
+}
+
+export interface PlatformBalance {
+  /** card money received and still paid (all time) */
+  collected: number;
+  /** card money returned to customers */
+  refunded: number;
+  /** transferred to cooks and drivers */
+  paidOut: number;
+  /** collected - refunded - paidOut: what the platform holds now */
+  held: number;
+  /** positive wallet balances: still to be transferred */
+  owedToParties: number;
+  /** negative wallet balances: cash the parties keep and owe the platform */
+  owedByParties: number;
+  /** held - owedToParties + owedByParties: the platform's own money */
+  own: number;
+}
+
+/** The platform's balance is a computed figure: there is no platform wallet table. */
+export async function platformBalance(): Promise<PlatformBalance> {
+  const [paid, refunds, payouts, byCook, byDriver] = await Promise.all([
+    prisma.payment.aggregate({ where: { method: "card", status: { in: ["paid", "partially_refunded", "refunded"] } }, _sum: { amount: true } }),
+    prisma.refund.aggregate({ where: { status: "succeeded", payment: { method: "card" } }, _sum: { amount: true } }),
+    prisma.walletTransaction.aggregate({ where: { type: "payout" }, _sum: { amount: true } }),
+    prisma.walletTransaction.groupBy({ by: ["cookId"], where: { cookId: { not: null } }, _sum: { amount: true } }),
+    prisma.walletTransaction.groupBy({ by: ["driverId"], where: { driverId: { not: null } }, _sum: { amount: true } }),
+  ]);
+  const balances = [...byCook, ...byDriver].map((r) => toNumber(r._sum.amount));
+  const collected = round2(toNumber(paid._sum.amount));
+  const refunded = round2(toNumber(refunds._sum.amount));
+  const paidOut = round2(-toNumber(payouts._sum.amount));
+  const held = round2(collected - refunded - paidOut);
+  const owedToParties = round2(balances.filter((b) => b > 0).reduce((s, b) => s + b, 0));
+  const owedByParties = round2(-balances.filter((b) => b < 0).reduce((s, b) => s + b, 0));
+  return { collected, refunded, paidOut, held, owedToParties, owedByParties, own: round2(held - owedToParties + owedByParties) };
 }
 
 /** Payout history for the admin settlement page. */

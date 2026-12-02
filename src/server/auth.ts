@@ -17,6 +17,7 @@ import { randomToken, sha256 } from "@/lib/pin";
 import { safeLocalPath } from "@/lib/url";
 import { sendMail } from "./providers/mail";
 import { buildMail, phrasePair } from "./mail/templates";
+import { cookGrace, NO_GRACE } from "./services/suspension";
 
 export const LOGIN_PATH: Record<Portal, string> = { customer: "/login", cook: "/cook/login", driver: "/driver/login", admin: "/admin/login" };
 export const HOME_PATH: Record<Portal, string> = { customer: "/", cook: "/cook", driver: "/driver", admin: "/admin" };
@@ -27,6 +28,7 @@ export async function hashPassword(plain: string): Promise<string> {
 
 type AccountRow = {
   id: number;
+  firstName: string;
   email: string;
   passwordHash: string;
   accountStatus: "active" | "suspended";
@@ -95,7 +97,8 @@ export async function login(portal: Portal, emailRaw: string, password: string, 
     if (lock) return { ok: false, error: "locked", minutes: lockMinutes };
     return { ok: false, error: "bad_credentials" };
   }
-  if (acc.accountStatus === "suspended") {
+  // a suspended home cook may still log in while active package holders are served (computed grace)
+  if (acc.accountStatus === "suspended" && !(portal === "cook" && (await cookGrace(acc.id)).inGrace)) {
     void audit({ event: "auth.login_suspended", actor: { role: portal, id: acc.id, email }, ip });
     return { ok: false, error: "suspended" };
   }
@@ -165,6 +168,13 @@ export async function resetPassword(portal: Portal, token: string, newPassword: 
   if (!acc) return false;
   await t.update({ where: { id: acc.id }, data: { passwordHash: await hashPassword(newPassword), resetTokenHash: null, resetTokenExpiresAt: null, failedLoginAttempts: 0, lockedUntil: null } });
   void audit({ event: "auth.password_reset", actor: { role: portal, id: acc.id, email: acc.email }, ip: await clientIp() });
+  // security notice to the account owner; a failed e-mail never breaks the reset
+  try {
+    const mail = buildMail("password_changed", acc.preferredLanguage, { name: acc.firstName, portal: phrasePair(`mail.portal.${portal}`), path: LOGIN_PATH[portal] });
+    await sendMail({ to: acc.email, subject: mail.subject, html: mail.html, text: mail.text, tag: "auth.password_changed" });
+  } catch {
+    // the password is already changed
+  }
   return true;
 }
 
@@ -191,7 +201,13 @@ export async function currentCustomer() {
 }
 
 export async function currentCook() {
-  return sessionAccount("cook", (id) => prisma.homeCook.findUnique({ where: { id }, include: { city: true } }));
+  return sessionAccount("cook", async (id) => {
+    const c = await prisma.homeCook.findUnique({ where: { id }, include: { city: true } });
+    if (!c) return null;
+    // suspended cooks stay logged in only during their grace; `graceUntil` is the last day of service
+    const grace = c.accountStatus === "suspended" ? await cookGrace(id) : NO_GRACE;
+    return { ...c, inGrace: grace.inGrace, graceUntil: grace.until };
+  });
 }
 
 export async function currentDriver() {

@@ -50,6 +50,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const pinHint = o.fulfillmentType === "pickup" ? t("cust.orders.pinCookHint") : t("cust.orders.pinDriverHint");
   const live = <LiveClient rooms={[`order:${o.id}`]} types={["order", "location", "chat"]} pollSeconds={10} />;
   const prepMinutes = o.items.length ? null : null;
+  // A package order has no price of its own: the meal value stored on it is a consumption value that
+  // nobody paid. Only a delivery fee paid for that day is a real amount.
+  const isPackage = o.orderType === "package";
+  const packageText = o.purchase ? `${t("cust.orders.fromPackageShort")} · ${t("common.packageNo", { id: o.purchase.id })}` : t("cust.orders.fromPackageShort");
 
   // ---------------------------------------------------------------- 1-20 / 1-22 / 3-7: just placed
   if (sp.placed && (o.status === "pending" || o.status === "preparing")) {
@@ -73,9 +77,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
             </div>
             <div className="li">
               <span className="sp">{t("common.total")}</span>
-              <b>
-                <Money value={o.totalAmount} locale={locale} className="" />
-              </b>
+              <b>{isPackage ? packageText : <Money value={o.totalAmount} locale={locale} className="" />}</b>
             </div>
             <div className="li">
               <span className="sp">{t("cust.orders.payment")}</span>
@@ -174,6 +176,9 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const [tracking, noDriver] = await Promise.all([o.status === "on_the_way" ? trackingForCustomer(me.id, o.id) : null, o.awaitingDriver ? noDriverYetFor([o.id]) : new Set<number>()]);
   const title = o.status === "on_the_way" ? t("cust.orders.trackTitle") : t("cust.orders.detailTitle");
   const refundable = pay && pay.method === "card" && pay.status !== "pending" && pay.status !== "failed";
+  // the amount that goes back on a cancellation: the whole order, or only the paid delivery fee of a package day
+  const refundBack = isPackage ? o.deliveryFee : o.totalAmount;
+  const cancelLines = [t(refundable && refundBack > 0 ? "cust.orders.cancelTextRefund" : "cust.orders.cancelText", { id: o.id, cook: o.cook.kitchenName, amount: `${fmtAmount(refundBack)} ${t("common.sar")}` })];
   return (
     <PhoneShell back="/orders" title={title}>
       {live}
@@ -213,10 +218,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <Icon name="clock" />
           <span className="sp">{t("cust.orders.pendingPrompt")}</span>
           <div className="row" style={{ gap: 8, width: "100%", marginTop: 6 }}>
-            <Link href={`/orders/${o.id}`} className="btn l sm sp">
-              {t("cust.orders.wait")}
-            </Link>
-            <ConfirmSheet label={t("cust.orders.cancelOrder")} className="btn red sm sp" title={t("cust.orders.cancelTitle")} lines={[t(refundable ? "cust.orders.cancelTextRefund" : "cust.orders.cancelText", { id: o.id, cook: o.cook.kitchenName, amount: `${fmtAmount(o.totalAmount)} ${t("common.sar")}` })]} confirmLabel={t("cust.orders.cancelYes")} cancelLabel={t("cust.cal.back")} action={cancelOrderAction.bind(null, o.id)} />
+            <ConfirmSheet label={t("cust.orders.cancelOrder")} className="btn red sm sp" title={t("cust.orders.cancelTitle")} lines={cancelLines} confirmLabel={t("cust.orders.cancelYes")} cancelLabel={t("cust.cal.back")} action={cancelOrderAction.bind(null, o.id)} />
           </div>
         </div>
       ) : null}
@@ -248,10 +250,10 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
               {i.name} × <span className="n">{i.quantity}</span>
             </span>
             <span className="sp" />
-            <span className="n">{fmtAmount(i.lineTotal)}</span>
+            {isPackage ? null : <span className="n">{fmtAmount(i.lineTotal)}</span>}
           </div>
         ))}
-        {o.fulfillmentType === "delivery" ? (
+        {o.fulfillmentType === "delivery" && !(isPackage && o.deliveryFee <= 0) ? (
           <div className="row sm">
             <span>
               {t("common.deliveryFee")}
@@ -264,7 +266,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         <div className="row" style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--line)" }}>
           <b>{t("common.total")}</b>
           <span className="sp" />
-          <b style={{ fontSize: 19 }}>{o.purchase ? t("cust.orders.fromPackageShort") : <Money value={o.totalAmount} locale={locale} className="" />}</b>
+          <b style={{ fontSize: 19 }}>{isPackage || o.purchase ? packageText : <Money value={o.totalAmount} locale={locale} className="" />}</b>
         </div>
       </div>
 
@@ -381,7 +383,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
           <Icon name="chat" /> {t("cust.cook.chat")}
         </Link>
         {o.canCancel && !o.pendingPrompt ? (
-          <ConfirmSheet label={<><Icon name="x" /> {t("cust.orders.cancelOrder")}</>} className="btn soft lg sp" style={{ color: "var(--red)" }} title={t("cust.orders.cancelTitle")} lines={[t(refundable ? "cust.orders.cancelTextRefund" : "cust.orders.cancelText", { id: o.id, cook: o.cook.kitchenName, amount: `${fmtAmount(o.totalAmount)} ${t("common.sar")}` })]} confirmLabel={t("cust.orders.cancelYes")} cancelLabel={t("cust.cal.back")} action={cancelOrderAction.bind(null, o.id)} />
+          <ConfirmSheet label={<><Icon name="x" /> {t("cust.orders.cancelOrder")}</>} className="btn soft lg sp" style={{ color: "var(--red)" }} title={t("cust.orders.cancelTitle")} lines={cancelLines} confirmLabel={t("cust.orders.cancelYes")} cancelLabel={t("cust.cal.back")} action={cancelOrderAction.bind(null, o.id)} />
         ) : null}
       </div>
       {o.canSwitchToPickup ? (

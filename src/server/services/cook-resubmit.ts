@@ -6,7 +6,9 @@ import { audit, clientIp } from "@/server/audit";
 import { publish, room } from "@/server/events";
 import { saveUpload } from "@/server/providers/storage";
 import { mapsLink as buildMapsLink } from "@/lib/geo";
+import { phrasePair } from "@/server/mail/templates";
 import { ServiceError } from "./errors";
+import { notify, notifyAdmins } from "./notifications";
 import { prisma } from "./shared";
 
 export interface CookResubmitInput {
@@ -24,7 +26,7 @@ export interface CookResubmitInput {
 }
 
 export async function resubmitCookRegistration(cookId: number, i: CookResubmitInput): Promise<void> {
-  const c = await prisma.homeCook.findUnique({ where: { id: cookId }, select: { id: true, approvalStatus: true, email: true } });
+  const c = await prisma.homeCook.findUnique({ where: { id: cookId }, select: { id: true, approvalStatus: true, email: true, kitchenName: true } });
   if (!c) throw new ServiceError("not_found");
   if (c.approvalStatus !== "rejected") throw new ServiceError("invalid_state");
   if (!(await prisma.city.findUnique({ where: { id: i.cityId } }))) throw new ServiceError("validation", { field: "cityId", code: "invalid" });
@@ -50,4 +52,6 @@ export async function resubmitCookRegistration(cookId: number, i: CookResubmitIn
   if (upd.count === 0) throw new ServiceError("invalid_state");
   void audit({ event: "account.resubmit", actor: { role: "cook", id: cookId, email: c.email }, ip: await clientIp(), target: { type: "cook", id: cookId } });
   await publish({ type: "refresh", rooms: [room.admin()], data: { event: "cook_resubmitted", cookId } });
+  await notify("cook", cookId, "application_received", { path: "/cook/pending" });
+  await notifyAdmins("admin_new_application", { type: phrasePair("mail.applicant.cook"), applicant: i.kitchenName.trim() || c.kitchenName, path: "/admin/approvals" });
 }

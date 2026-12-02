@@ -16,6 +16,7 @@ import { pct, round2, toNumber } from "@/lib/money";
 import { addDays, dateOnly, hhmmToMinutes, riyadhDateString, riyadhDateTime, riyadhTimeString, riyadhWeekday, toDbDate, weekdayOf } from "@/lib/time";
 import { ServiceError, type ServiceErrorCode } from "./errors";
 import { notify } from "./notifications";
+import { dateVar } from "@/server/mail/templates";
 import { orderDayWhere, prisma, CAPACITY_STATUSES, type Db } from "./shared";
 
 // ---------------------------------------------------------------- open / closed now
@@ -99,7 +100,7 @@ export async function warnIfDayFull(cookId: number, date: string): Promise<void>
   const cook = await prisma.homeCook.findUnique({ where: { id: cookId }, select: { id: true, dailyCapacity: true } });
   if (!cook) return;
   const cap = await capacityOfDay(prisma, cook, date);
-  if (!cap.isClosed && cap.used === cap.limit) await notify("cook", cookId, "capacity_full", { date, count: cap.limit, path: `/cook/calendar/${date}` });
+  if (!cap.isClosed && cap.used === cap.limit) await notify("cook", cookId, "capacity_full", { date: dateVar(date), count: cap.limit, path: `/cook/calendar/${date}` });
 }
 
 // ---------------------------------------------------------------- daily quantity

@@ -49,11 +49,20 @@ export default async function CookFeaturedPage() {
               <span>{t("cook.featured.liveNow", { to: fmtDate(live.endDate, locale) })}</span>
             </div>
           ) : null}
-          <ActionForm action={buyFeaturedAction} texts={cookFormTexts(t)}>
-            <FeaturedBuy pricePerWeek={price.pricePerWeek} start={startInfo.start} runningUntil={startInfo.runningUntil} />
-            <FieldErr name="weeks" />
-          </ActionForm>
-          <div className="xs muted mt">{startInfo.runningUntil ? t("cook.featured.startsAfter", { date: fmtDate(startInfo.start, locale) }) : t("cook.featured.startsToday")}</div>
+          {cook.accountStatus === "suspended" ? (
+            // no new ad while the account is suspended (the server refuses it as well)
+            <div className="alert am">
+              <span>{t("cook.suspended.noNew")}</span>
+            </div>
+          ) : (
+            <>
+              <ActionForm action={buyFeaturedAction} texts={cookFormTexts(t)}>
+                <FeaturedBuy pricePerWeek={price.pricePerWeek} start={startInfo.start} runningUntil={startInfo.runningUntil} />
+                <FieldErr name="weeks" />
+              </ActionForm>
+              <div className="xs muted mt">{startInfo.runningUntil ? t("cook.featured.startsAfter", { date: fmtDate(startInfo.start, locale) }) : t("cook.featured.startsToday")}</div>
+            </>
+          )}
         </div>
 
         <div className="glass" style={{ flex: "1.4 1 460px", padding: "12px 18px" }}>

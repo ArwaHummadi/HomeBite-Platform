@@ -6,7 +6,7 @@ import { ConfirmSubmit, SubmitBtn } from "@/components/FormBits";
 import Expandable from "@/components/cook/Expandable";
 import PinEntry from "@/components/cook/PinEntry";
 import { Icon } from "@/components/icons";
-import { Chip, Field, Hidden, Input, Money } from "@/components/ui";
+import { Chip, Field, Hidden, Input, Money, Stars } from "@/components/ui";
 import type { Locale, TFunction } from "@/i18n/config";
 import { fmtAmount } from "@/lib/money";
 import { fmtDate, fmtDateTime, fmtHhmm } from "@/lib/time";
@@ -32,6 +32,11 @@ function paymentLine(o: OrderView, t: TFunction): { main: string; sub: string } 
   const method = t(o.payment.method === "card" ? "common.card" : "common.cash");
   if (o.payment.method === "cash") return { main: method, sub: o.status === "delivered" ? t("common.paid") : t("cook.orders.cashOnDelivery") };
   return { main: method, sub: o.payment.status === "pending" || o.payment.status === "failed" ? t("common.unpaid") : t("common.paid") };
+}
+
+/** A package order shows this instead of a price: the meal value stored on it was never paid on its own. */
+function packageLabel(o: OrderView, t: TFunction): string {
+  return o.purchase ? `${t("cook.orders.fromPackageShort")} · ${t("common.packageNo", { id: o.purchase.id })}` : t("cook.orders.fromPackageShort");
 }
 
 /** Accept + reject pair (head of a new order, and the dashboard). */
@@ -110,6 +115,7 @@ export function OrderActions({ o, ctx }: { o: OrderView; ctx: OrderRowCtx }) {
 export function OrderDetail({ o, ctx }: { o: OrderView; ctx: OrderRowCtx }) {
   const { t, locale } = ctx;
   const pay = paymentLine(o, t);
+  const isPackage = o.orderType === "package";
   const city = locale === "ar" ? o.address?.cityName.ar : o.address?.cityName.en;
   return (
     <>
@@ -216,8 +222,8 @@ export function OrderDetail({ o, ctx }: { o: OrderView; ctx: OrderRowCtx }) {
           <tr>
             <th colSpan={2}>{t("common.subtotal")}</th>
             <th className="r">{t("common.quantity")}</th>
-            <th className="r">{t("common.price")}</th>
-            <th className="r">{t("common.total")}</th>
+            <th className="r">{isPackage ? "" : t("common.price")}</th>
+            <th className="r">{isPackage ? "" : t("common.total")}</th>
           </tr>
         </thead>
         <tbody>
@@ -228,23 +234,21 @@ export function OrderDetail({ o, ctx }: { o: OrderView; ctx: OrderRowCtx }) {
                 <b>{it.name}</b>
               </td>
               <td className="r">× {it.quantity}</td>
-              <td className="r">
-                <Money value={it.unitPrice} locale={locale} className="" />
-              </td>
-              <td className="r">
-                <Money value={it.lineTotal} locale={locale} />
-              </td>
+              <td className="r">{isPackage ? null : <Money value={it.unitPrice} locale={locale} className="" />}</td>
+              <td className="r">{isPackage ? <span className="muted sm">{t("cook.orders.fromPackageShort")}</span> : <Money value={it.lineTotal} locale={locale} />}</td>
             </tr>
           ))}
-          <tr>
-            <td colSpan={4} className="muted">
-              {t("common.subtotal")}
-            </td>
-            <td className="r">
-              <Money value={o.subtotal} locale={locale} className="" />
-            </td>
-          </tr>
-          {o.fulfillmentType === "delivery" ? (
+          {isPackage ? null : (
+            <tr>
+              <td colSpan={4} className="muted">
+                {t("common.subtotal")}
+              </td>
+              <td className="r">
+                <Money value={o.subtotal} locale={locale} className="" />
+              </td>
+            </tr>
+          )}
+          {o.fulfillmentType === "delivery" && !(isPackage && o.deliveryFee <= 0) ? (
             <tr>
               <td colSpan={4} className="muted">
                 {t("common.deliveryFee")}
@@ -258,13 +262,25 @@ export function OrderDetail({ o, ctx }: { o: OrderView; ctx: OrderRowCtx }) {
             <td colSpan={4}>
               <b>{t("common.total")}</b>
             </td>
-            <td className="r">
-              <Money value={o.totalAmount} locale={locale} />
-            </td>
+            <td className="r">{isPackage ? <b>{packageLabel(o, t)}</b> : <Money value={o.totalAmount} locale={locale} />}</td>
           </tr>
         </tbody>
       </table>
       </div>
+      {o.status === "delivered" ? (
+        <div className="row sm" style={{ gap: 8, flexWrap: "wrap", marginBottom: 10 }} data-testid="order-rating">
+          <b>{t("cook.orders.customerRating")}:</b>
+          {o.cookRating ? (
+            <>
+              <Stars value={o.cookRating.stars} />
+              <span className="n">{o.cookRating.stars}</span>
+              {o.cookRating.comment ? <span className="muted">{o.cookRating.comment}</span> : null}
+            </>
+          ) : (
+            <span className="muted">{t("cook.orders.notRatedYet")}</span>
+          )}
+        </div>
+      ) : null}
       <OrderActions o={o} ctx={ctx} />
     </>
   );
@@ -275,6 +291,7 @@ export default function OrderRow({ o, ctx, defaultOpen = false }: { o: OrderView
   const { t, locale } = ctx;
   const isNew = o.status === "pending";
   const pay = paymentLine(o, t);
+  const isPackage = o.orderType === "package";
   return (
     <Expandable
       kind="ord"
@@ -303,11 +320,14 @@ export default function OrderRow({ o, ctx, defaultOpen = false }: { o: OrderView
           <div className="c4 sm">
             {itemsSummary(o)}
             {o.purchase ? <div className="xs muted">{t("common.fromPackage", { name: o.purchase.packageName, n: o.purchase.totalMeals - o.purchase.remainingMeals, total: o.purchase.totalMeals })}</div> : null}
+            {o.cookRating ? (
+              <div className="xs">
+                <Stars value={o.cookRating.stars} />
+              </div>
+            ) : null}
           </div>
           <div className="c5">
-            <b>
-              <Money value={o.totalAmount} locale={locale} />
-            </b>
+            <b>{isPackage ? packageLabel(o, t) : <Money value={o.totalAmount} locale={locale} />}</b>
             <div className="xs muted">{pay.sub || pay.main}</div>
           </div>
         </>

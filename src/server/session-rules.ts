@@ -20,6 +20,8 @@ export interface StoredSession {
 export interface SessionAccount {
   passwordHash: string;
   accountStatus: string;
+  /** a suspended home cook who still serves active package holders (computed, see services/suspension.ts) */
+  inGrace?: boolean;
 }
 
 /**
@@ -31,7 +33,7 @@ export function passwordFingerprint(passwordHash: string): string {
 }
 
 export function sessionStillValid(s: StoredSession, account: SessionAccount, now: number = Date.now()): boolean {
-  if (account.accountStatus === "suspended") return false;
+  if (account.accountStatus === "suspended" && !account.inGrace) return false;
   if (!s.pw || s.pw !== passwordFingerprint(account.passwordHash)) return false;
   if (typeof s.loggedInAt !== "number" || s.loggedInAt > now + 5 * 60_000) return false;
   const maxAge = s.remember ? REMEMBER_DAYS * DAY_MS : BROWSER_SESSION_MAX_HOURS * HOUR_MS;

@@ -34,12 +34,12 @@ export default async function CookReportsPage({ searchParams }: { searchParams: 
   const range = await reports.resolveReportRange(sp);
   const [r, badges] = await Promise.all([reports.cookReport(cook.id, range), cookBadges(cook.id)]);
   const today = riyadhDateString();
+  const [ty, tm] = today.split("-").map(Number);
+  const yearFrom = `${new Date(Date.UTC(ty, tm - 12, 1)).toISOString().slice(0, 7)}-01`;
   const quick: { key: string; r: reports.ReportRange }[] = [
     { key: "week", r: { from: addDays(today, -6), to: today, groupBy: "day" } },
     { key: "month", r: { from: addDays(today, -29), to: today, groupBy: "day" } },
-    { key: "thisMonth", r: { from: `${today.slice(0, 7)}-01`, to: today, groupBy: "day" } },
-    { key: "weeks", r: { from: addDays(today, -83), to: today, groupBy: "week" } },
-    { key: "months", r: { from: `${addDays(today, -150).slice(0, 7)}-01`, to: today, groupBy: "month" } },
+    { key: "year", r: { from: yearFrom, to: today, groupBy: "month" } },
   ];
   const maxSales = Math.max(0, ...r.series.map((s) => s.sales));
   const maxIdx = r.series.reduce((best, s, i) => (s.sales > (r.series[best]?.sales ?? -1) ? i : best), 0);
@@ -102,7 +102,7 @@ export default async function CookReportsPage({ searchParams }: { searchParams: 
       </div>
 
       <div className="row" style={{ gap: 16, alignItems: "stretch", flexWrap: "wrap" }}>
-        <div className="glass" style={{ flex: "1.7 1 520px", padding: "16px 18px" }}>
+        <div className="glass" style={{ flex: "1.7 1 520px", padding: "16px 18px", minWidth: 0 }}>
           <div className="card-h">
             <b>{t(`cook.reports.salesBy.${range.groupBy}`)}</b>
             <span className="sp" />
@@ -111,14 +111,16 @@ export default async function CookReportsPage({ searchParams }: { searchParams: 
           {r.series.length === 0 || maxSales === 0 ? (
             <div className="empty">{t("cook.reports.noSales")}</div>
           ) : (
-            <div className="bars" style={{ height: 220, gap: r.series.length > 20 ? 4 : 10, overflowX: "auto" }}>
-              {r.series.map((s, i) => (
-                <div key={s.period} className={i === maxIdx ? "on" : ""} title={`${s.period}: ${fmtAmount(s.sales)}`} style={{ minWidth: r.series.length > 20 ? 18 : undefined }}>
-                  {r.series.length <= 20 ? <span className="n">{Math.round(s.sales)}</span> : null}
-                  <i style={{ height: `${Math.max(2, Math.round((s.sales / maxSales) * 100))}%` }} />
-                  <span className="n">{periodLabel(s.period, range.groupBy, locale)}</span>
-                </div>
-              ))}
+            <div className="bars-scroll">
+              <div className="bars" style={{ height: 220, gap: r.series.length > 20 ? 4 : 10, minWidth: r.series.length * (r.series.length > 20 ? 22 : 34) }}>
+                {r.series.map((s, i) => (
+                  <div key={s.period} className={i === maxIdx ? "on" : ""} title={`${s.period}: ${fmtAmount(s.sales)}`}>
+                    {r.series.length <= 16 ? <span className="n">{Math.round(s.sales)}</span> : null}
+                    <i style={{ height: `${Math.max(2, Math.round((s.sales / maxSales) * 85))}%` }} />
+                    <span className="n">{periodLabel(s.period, range.groupBy, locale)}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

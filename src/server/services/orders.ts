@@ -2,6 +2,7 @@
 // transitions, cancellation and the role-specific views. Multi-table writes run in one transaction
 // (D3 3.4); notifications and live events run after the commit.
 import type { FulfillmentType, OrderStatus, OrderType, PaymentMethod, Prisma } from "@prisma/client";
+import { audit } from "@/server/audit";
 import { publish, room } from "@/server/events";
 import { fileUrl } from "@/server/providers/storage";
 import { getSettings } from "@/server/settings";
@@ -9,7 +10,7 @@ import { int } from "@/domain/settings";
 import { dayCapacity, type DayCapacity } from "@/domain/capacity";
 import { displayName } from "@/domain/names";
 import { displayType } from "@/domain/statuses";
-import { phrasePair, reasonVar } from "@/server/mail/templates";
+import { dateVar, joinPairs, phrasePair, reasonVar } from "@/server/mail/templates";
 import { generatePin } from "@/lib/pin";
 import { fmtAmount, round2, toNumber } from "@/lib/money";
 import { addDays, dateOnly, minutesBetween, riyadhDateString, riyadhTimeString, toDbDate, hhmmToMinutes } from "@/lib/time";
@@ -19,7 +20,8 @@ import { createPayment, startCardPayment, toPaymentView, type PaymentView } from
 import { capacityOfDay, capacityProblem, quoteOrder, warnIfDayFull, type QuoteInput } from "./quotes";
 import { startDispatch, stopDispatch } from "./dispatch";
 import { creditCookIfDue, dropUnpaidDayFee, settleDayFee } from "./packages";
-import { createPendingRefund, refundsOfPayment, type RefundRow } from "./refunds";
+import { announcePendingRefund, createPendingRefund, refundsOfPayment, type RefundRow } from "./refunds";
+import { cookSalesOfDay } from "./reports";
 import { recordDeliveryTransactions } from "./wallet";
 import { clampLimit, cookVisibleOrderWhere, orderDayWhere, prisma, runAfter, ACTIVE_STATUSES, CAPACITY_STATUSES, FINAL_STATUSES, type AfterCommit, type Db } from "./shared";
 
@@ -96,6 +98,8 @@ export interface OrderView {
   address: { id: number; label: string; district: string; streetDetails: string; cityName: { ar: string; en: string }; latitude: number; longitude: number; mapsLink: string } | null;
   driver: { id: number; fullName: string; phone: string | null; vehicleType: string; plateNumber: string | null } | null;
   purchase: { id: number; packageName: string; totalMeals: number; remainingMeals: number } | null;
+  /** only in the cook's lists and detail: the customer's rating of the kitchen for this order, once given */
+  cookRating?: { stars: number; comment: string | null } | null;
 }
 
 /** Role-specific serialisation (D3 3.2 need-to-know): PIN for the customer only; the driver's phone to the customer only while on the way. */
@@ -166,6 +170,11 @@ async function publishOrder(o: { id: number; customerId: number; cookId: number;
 }
 
 const typeVar = (t: OrderType) => phrasePair(`mail.type.${t}`);
+const windowText = (o: { windowStart: string | null; windowEnd: string | null }) => `${o.windowStart ?? ""}–${o.windowEnd ?? ""}`;
+/** The sentence after "accepted" in a mail: preparing now, or the day and window of a scheduled or package order. */
+function acceptedVar(o: { orderType: OrderType; scheduledDate: Date | null; windowStart: string | null; windowEnd: string | null }, nowKey: string, laterKey: string) {
+  return o.orderType !== "instant" && o.scheduledDate ? phrasePair(laterKey, { date: dateVar(o.scheduledDate), window: windowText(o) }) : phrasePair(nowKey);
+}
 
 // ---------------------------------------------------------------- placing
 
@@ -251,7 +260,7 @@ export async function confirmOrder(orderId: number): Promise<void> {
   const after: AfterCommit = [];
   const amount = fmtAmount(o.totalAmount);
   after.push(() => notify("cook", o.cookId, "new_order", { id: o.id, customer: displayName(o.customer), count: o.items.reduce((s, i) => s + i.quantity, 0), amount, type: typeVar(o.orderType), status: phrasePair(accepted ? "mail.new_order.auto" : "mail.new_order.manual"), path: `/cook/orders/${o.id}` }));
-  after.push(() => notify("customer", o.customerId, "order_placed", { id: o.id, cook: o.cook.kitchenName, amount, pin: o.deliveryPin, status: phrasePair(accepted ? "mail.order_placed.accepted" : "mail.order_placed.awaiting"), path: `/orders/${o.id}` }));
+  after.push(() => notify("customer", o.customerId, "order_placed", { id: o.id, cook: o.cook.kitchenName, amount, pin: o.deliveryPin, status: accepted ? acceptedVar(o, "mail.order_placed.accepted", "mail.order_placed.accepted_later") : phrasePair("mail.order_placed.awaiting"), path: `/orders/${o.id}` }));
   after.push(() => warnIfDayFull(o.cookId, o.scheduledDate ? dateOnly(o.scheduledDate) : riyadhDateString(o.placedAt)));
   if (!accepted) after.push(() => publishOrder({ ...o, status: "pending" }, { event: "confirmed" }));
   await runAfter(after);
@@ -282,15 +291,19 @@ export async function acceptOrder(cookId: number, orderId: number): Promise<Orde
   const o = await cookOrder(cookId, orderId);
   if (o.status !== "pending") throw new ServiceError("invalid_state");
   await acceptInternal(o, false);
-  await notify("customer", o.customerId, "order_accepted", { id: o.id, cook: o.cook.kitchenName, path: `/orders/${o.id}` });
+  await notify("customer", o.customerId, "order_accepted", { id: o.id, cook: o.cook.kitchenName, status: acceptedVar(o, "mail.order_accepted.now", "mail.order_accepted.later"), path: `/orders/${o.id}` });
   return toOrderView(await loadOrder(prisma, o.id), "cook");
 }
 
-async function rejectInternal(o: OrderRecord, reason: string, bySystem: boolean): Promise<void> {
+async function rejectInternal(o: OrderRecord, reason: string, bySystem: boolean, alsoAccepted = false): Promise<void> {
   const now = new Date();
   let refundAmount: number | null = null;
+  // `alsoAccepted` (kitchen suspended with no grace): an order already accepted but not yet out
+  // with a driver is closed the same way; it becomes "cancelled", a pending one "rejected"
+  const from: OrderStatus[] = alsoAccepted ? ["pending", "preparing", "ready"] : ["pending"];
+  const to: OrderStatus = o.status === "pending" ? "rejected" : "cancelled";
   await prisma.$transaction(async (tx) => {
-    const upd = await tx.order.updateMany({ where: { id: o.id, status: "pending" }, data: { status: "rejected", cancelledAt: now, cancelReason: reason } }); // cancelled_at/cancel_reason also date a rejection
+    const upd = await tx.order.updateMany({ where: { id: o.id, status: { in: from } }, data: { status: to, cancelledAt: now, cancelReason: reason } }); // cancelled_at/cancel_reason also date a rejection
     if (upd.count === 0) throw new ServiceError("invalid_state");
     if (o.orderType === "package") {
       refundAmount = await settleDayFee(tx, o.payment, "order_rejected"); // A separately paid day fee is refunded
@@ -301,9 +314,12 @@ async function rejectInternal(o: OrderRecord, reason: string, bySystem: boolean)
     }
     if (o.orderType === "package" && o.purchaseId) await tx.packagePurchase.update({ where: { id: o.purchaseId }, data: { remainingMeals: { increment: 1 } } }); // credit returns (D2 I.6)
   });
+  if (to === "cancelled" && o.fulfillmentType === "delivery") await stopDispatch(o.id, now); // pending offers are withdrawn
+  const waiting = refundAmount as number | null;
+  if (waiting && o.payment) await announcePendingRefund(o.payment.id, waiting).catch(() => undefined); // the administrators learn a refund waits for them
   const after: AfterCommit = [
-    () => notify("customer", o.customerId, "order_rejected", { id: o.id, cook: o.cook.kitchenName, reason: reasonVar(reason), refund: refundAmount !== null ? phrasePair("mail.refund_pending_line", { amount: fmtAmount(refundAmount) }) : "", path: `/orders/${o.id}` }),
-    () => publishOrder({ ...o, status: "rejected" }, { event: "rejected" }),
+    () => notify("customer", o.customerId, to === "rejected" ? "order_rejected" : "order_cancelled", { id: o.id, cook: o.cook.kitchenName, reason: reasonVar(reason), refund: joinPairs(o.orderType === "package" && o.purchaseId ? phrasePair("mail.credit_returned_line") : { ar: "", en: "" }, refundAmount !== null ? phrasePair("mail.refund_pending_line", { amount: fmtAmount(refundAmount) }) : { ar: "", en: "" }), path: `/orders/${o.id}` }),
+    () => publishOrder({ ...o, status: to }, { event: to }),
   ];
   if (bySystem) {
     const settings = await getSettings();
@@ -317,6 +333,33 @@ export async function rejectOrder(cookId: number, orderId: number, reason: strin
   if (o.status !== "pending") throw new ServiceError("invalid_state");
   await rejectInternal(o, reason.trim() || "cook", false);
   return toOrderView(await loadOrder(prisma, o.id), "cook");
+}
+
+/** Reason code kept on the orders closed because the kitchen was suspended. */
+export const COOK_SUSPENDED_REASON = "cook_suspended";
+
+/**
+ * Called when the administrator suspends a home cook. With a grace period (active package holders
+ * are still served) only the pending instant and scheduled orders are closed; without one, every
+ * order that is not yet out with a driver is closed, package days included. Each order goes
+ * through the usual reject path: card money becomes a pending refund, a package day returns its
+ * meal to the package. Returns how many orders were closed.
+ */
+export async function closeOrdersOfSuspendedCook(cookId: number, noGrace: boolean): Promise<number> {
+  const open = await prisma.order.findMany({
+    where: noGrace ? { cookId, status: { in: ["pending", "preparing", "ready"] } } : { cookId, status: "pending", orderType: { not: "package" } },
+    include: orderInclude,
+  });
+  let n = 0;
+  for (const o of open) {
+    try {
+      await rejectInternal(o, COOK_SUSPENDED_REASON, false, noGrace);
+      n++;
+    } catch (err) {
+      console.error("[orders.closeOrdersOfSuspendedCook]", o.id, err);
+    }
+  }
+  return n;
 }
 
 /** Worker: pending orders not answered within `order_response_timeout_minutes`. */
@@ -367,6 +410,8 @@ async function finishDelivery(tx: Db, o: OrderRecord, now: Date): Promise<void> 
   const upd = await tx.order.updateMany({ where: { id: o.id, status: o.status }, data });
   if (upd.count === 0) throw new ServiceError("invalid_state");
   await recordDeliveryTransactions(tx, o.id);
+  // a package day handed over as a pickup: a delivery fee paid for it and kept for reuse was never used
+  if (o.orderType === "package" && o.fulfillmentType === "pickup") await settleDayFee(tx, o.payment, "day_fee_unused");
 }
 
 function checkPin(o: OrderRecord, pin: string): void {
@@ -380,7 +425,7 @@ export async function confirmPickup(cookId: number, orderId: number, pin: string
   checkPin(o, pin);
   const now = new Date();
   await prisma.$transaction((tx) => finishDelivery(tx, o, now));
-  await runAfter([() => notify("customer", o.customerId, "order_delivered", { id: o.id, cook: o.cook.kitchenName, path: `/orders/${o.id}/rate` }), () => publishOrder({ ...o, status: "delivered" }, { event: "delivered" })]);
+  await runAfter([() => notify("customer", o.customerId, "order_picked_up", { id: o.id, cook: o.cook.kitchenName, path: `/orders/${o.id}/rate` }), () => publishOrder({ ...o, status: "delivered" }, { event: "delivered" })]);
   return toOrderView(await loadOrder(prisma, o.id), "cook");
 }
 
@@ -417,6 +462,22 @@ export async function deliverOrder(driverId: number, orderId: number, pin: strin
   await prisma.$transaction((tx) => finishDelivery(tx, o, now));
   await runAfter([() => notify("customer", o.customerId, "order_delivered", { id: o.id, cook: o.cook.kitchenName, path: `/orders/${o.id}/rate` }), () => publishOrder({ ...o, status: "delivered" }, { event: "delivered" })]);
   return toOrderView(await loadOrder(prisma, o.id), "driver");
+}
+
+/**
+ * The administrator cancels an order that is still running (2026-12 review): not yet out with a
+ * driver. The reason is kept on the order, offers to drivers are withdrawn, the money received
+ * becomes a pending refund and a package day returns its credit. An order already on its way or
+ * delivered is not cancelled; it is refunded from the refunds page.
+ */
+export async function adminCancelOrder(adminId: number, orderId: number, reason: string): Promise<void> {
+  const r = reason.trim();
+  if (!r) throw new ServiceError("validation", { field: "reason", code: "required" });
+  const o = await prisma.order.findUnique({ where: { id: orderId }, include: orderInclude });
+  if (!o) throw new ServiceError("not_found");
+  if (!(o.status === "pending" || o.status === "preparing" || o.status === "ready")) throw new ServiceError("invalid_state");
+  await rejectInternal(o, r, true, true);
+  audit({ event: "order.admin_cancel", actor: { role: "admin", id: adminId }, target: { type: "order", id: orderId }, before: { status: o.status }, after: { status: o.status === "pending" ? "rejected" : "cancelled", reason: r } });
 }
 
 // ---------------------------------------------------------------- customer actions
@@ -460,6 +521,8 @@ export async function switchToPickup(customerId: number, orderId: number): Promi
     if (upd.count === 0) throw new ServiceError("invalid_state");
     if (o.orderType === "package") await dropUnpaidDayFee(tx, o.payment); // A paid day fee stays paid, an unpaid one is dropped
     else if (oldFee > 0 && o.payment && o.payment.method === "card" && o.payment.status !== "pending" && o.payment.status !== "failed") await createPendingRefund(tx, { paymentId: o.payment.id, amount: oldFee, reason: "switched_to_pickup" });
+    // a cash order has nothing to refund: what will be collected at the door is lowered instead
+    else if (oldFee > 0 && o.payment && o.payment.method === "cash" && o.payment.status === "pending") await tx.payment.update({ where: { id: o.payment.id }, data: { amount: toNumber(o.subtotal) } });
   });
   await stopDispatch(o.id, now); // expires the pending offers and tells those drivers
   await runAfter([() => notify("cook", o.cookId, "order_switched_pickup", { id: o.id, path: `/cook/orders/${o.id}` }), () => publishOrder(o, { event: "switched_to_pickup" })]);
@@ -552,13 +615,20 @@ export async function listCookOrders(cookId: number, filter: CookOrderFilter = {
   if (filter.status?.length) where.status = { in: filter.status };
   if (filter.date) Object.assign(where, { AND: [orderDayWhere(filter.date)] });
   const rows = await prisma.order.findMany({ where, include: orderInclude, orderBy: [{ status: "asc" }, { placedAt: "desc" }], take: clampLimit(filter.limit, 100, 500) });
+  const delivered = rows.filter((o) => o.status === "delivered").map((o) => o.id);
+  const ratings = delivered.length ? await prisma.rating.findMany({ where: { orderId: { in: delivered }, ratedSide: "cook" }, select: { orderId: true, stars: true, comment: true } }) : [];
   const out: OrderView[] = [];
-  for (const o of rows) out.push(await toOrderView(o, "cook"));
+  for (const o of rows) {
+    const r = ratings.find((x) => x.orderId === o.id);
+    out.push({ ...(await toOrderView(o, "cook")), cookRating: r ? { stars: r.stars, comment: r.comment } : null });
+  }
   return out;
 }
 
 export async function getOrderForCook(cookId: number, orderId: number): Promise<OrderView> {
-  return toOrderView(await cookOrder(cookId, orderId), "cook");
+  const o = await cookOrder(cookId, orderId);
+  const r = o.status === "delivered" ? await prisma.rating.findUnique({ where: { orderId_ratedSide: { orderId: o.id, ratedSide: "cook" } }, select: { stars: true, comment: true } }) : null;
+  return { ...(await toOrderView(o, "cook")), cookRating: r };
 }
 
 export interface CookDayView {
@@ -652,13 +722,13 @@ export async function cookDashboard(cookId: number): Promise<CookDashboard> {
   const [capacity, active, todays, pendingRows] = await Promise.all([
     capacityOfDay(prisma, cook, today),
     prisma.order.groupBy({ by: ["status"], where: { cookId, status: { in: ACTIVE_STATUSES }, ...cookVisibleOrderWhere() }, _count: true }),
-    prisma.order.findMany({ where: { cookId, status: "delivered", deliveredAt: { gte: new Date(`${today}T00:00:00+03:00`) } }, select: { subtotal: true } }),
+    prisma.order.findMany({ where: { cookId, status: "delivered", deliveredAt: { gte: new Date(`${today}T00:00:00+03:00`) } }, select: { id: true } }),
     prisma.order.findMany({ where: { cookId, status: "pending", ...cookVisibleOrderWhere() }, include: orderInclude, orderBy: { placedAt: "asc" }, take: 20 }),
   ]);
   const count = (s: OrderStatus) => active.find((a) => a.status === s)?._count ?? 0;
   const newOrders: OrderView[] = [];
   for (const o of pendingRows) newOrders.push(await toOrderView(o, "cook"));
-  return { today, capacity, pending: count("pending"), preparing: count("preparing"), ready: count("ready"), onTheWay: count("on_the_way"), deliveredToday: todays.length, salesToday: round2(todays.reduce((s, o) => s + toNumber(o.subtotal), 0)), newOrders };
+  return { today, capacity, pending: count("pending"), preparing: count("preparing"), ready: count("ready"), onTheWay: count("on_the_way"), deliveredToday: todays.length, salesToday: await cookSalesOfDay(cookId, today), newOrders };
 }
 
 // ---------------------------------------------------------------- driver views
@@ -678,6 +748,15 @@ export async function listDriverOrders(driverId: number, scope: "active" | "hist
   const out: OrderView[] = [];
   for (const o of rows) out.push(await toOrderView(o, "driver"));
   return out;
+}
+
+/** All completed deliveries of a driver: how many, and what the driver earned for them (wallet credits). */
+export async function driverDeliveryTotals(driverId: number): Promise<{ deliveries: number; earned: number }> {
+  const [deliveries, credit] = await Promise.all([
+    prisma.order.count({ where: { driverId, status: "delivered" } }),
+    prisma.walletTransaction.aggregate({ where: { driverId, type: "delivery_credit", order: { status: "delivered" } }, _sum: { amount: true } }),
+  ]);
+  return { deliveries, earned: Number(credit._sum.amount ?? 0) };
 }
 
 // ---------------------------------------------------------------- administrator views
@@ -723,9 +802,12 @@ export async function sendDayBeforeReminders(now: Date = new Date()): Promise<nu
   for (const o of rows) {
     const claimed = await prisma.order.updateMany({ where: { id: o.id, reminderSentAt: null }, data: { reminderSentAt: now } });
     if (claimed.count === 0) continue;
-    const window = `${o.windowStart ?? ""}–${o.windowEnd ?? ""}`;
-    await notify("customer", o.customerId, "order_reminder", { id: o.id, party: phrasePair("mail.party.cook", { cook: o.cook.kitchenName }), date: tomorrow, window, path: `/orders/${o.id}` });
-    await notify("cook", o.cookId, "order_reminder", { id: o.id, party: phrasePair("mail.party.customer", { customer: displayName(o.customer) }), date: tomorrow, window, path: `/cook/orders/${o.id}` });
+    const window = windowText(o);
+    const date = dateVar(tomorrow);
+    await notify("customer", o.customerId, "order_reminder", { id: o.id, party: phrasePair("mail.party.cook", { cook: o.cook.kitchenName }), date, window, path: `/orders/${o.id}` });
+    await notify("cook", o.cookId, "order_reminder", { id: o.id, party: phrasePair("mail.party.customer", { customer: displayName(o.customer) }), date, window, path: `/cook/orders/${o.id}` });
+    // the driver who already accepted this delivery is reminded too
+    if (o.driverId && o.fulfillmentType === "delivery") await notify("driver", o.driverId, "order_reminder", { id: o.id, party: phrasePair("mail.party.driver", { cook: o.cook.kitchenName }), date, window, path: `/driver/orders/${o.id}` });
   }
   return rows.length;
 }

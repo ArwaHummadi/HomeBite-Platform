@@ -96,7 +96,7 @@ export function OrderCard({ o, t, locale, payHref }: { o: CustomerOrderView; t: 
       </Link>
       <div className="row sm" style={{ marginTop: 10 }}>
         <span className="sp">{itemsLine(o, locale)}</span>
-        {o.purchase ? <b>{t("cust.orders.fromPackageShort")}</b> : <b><Money value={o.totalAmount} locale={locale} className="" /></b>}
+        {o.orderType === "package" || o.purchase ? <b>{o.purchase ? `${t("cust.orders.fromPackageShort")} · ${t("common.packageNo", { id: o.purchase.id })}` : t("cust.orders.fromPackageShort")}</b> : <b><Money value={o.totalAmount} locale={locale} className="" /></b>}
       </div>
       {o.status === "on_the_way" && o.driver ? (
         <>

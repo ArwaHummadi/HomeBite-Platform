@@ -106,6 +106,7 @@ export const common = defineMessages({
   "common.availableOn": { ar: "متاحة {days} فقط", en: "Available {days} only" },
   "common.instant": { ar: "فوري", en: "Instant" },
   "common.scheduled": { ar: "مجدول", en: "Scheduled" },
+  "common.packageNo": { ar: "باقة رقم {id}", en: "Package no. {id}" },
   "common.fromPackage": { ar: "من باقة {name} · الوجبة {n} من {total}", en: "From package {name} · meal {n} of {total}" },
   "common.window": { ar: "فترة التوصيل", en: "Delivery window" },
   "common.capacity": { ar: "السعة", en: "Capacity" },

@@ -15,10 +15,15 @@ import { passwordOk } from "@/lib/password";
 import { toNumber } from "@/lib/money";
 import { fallbackSlug, slugify } from "@/lib/slug";
 import { randomToken } from "@/lib/pin";
-import { dateOnly, riyadhDateString, toDbDate } from "@/lib/time";
+import { dateOnly, fmtDate, riyadhDateString, toDbDate } from "@/lib/time";
 import { ServiceError } from "./errors";
-import { notify } from "./notifications";
+import { mailAccount, notify, notifyAdmins } from "./notifications";
+import { phrasePair } from "@/server/mail/templates";
 import { prisma } from "./shared";
+import { releaseDriverOrders } from "./dispatch";
+import * as featuredAds from "./featured";
+import { closeOrdersOfSuspendedCook } from "./orders";
+import { cookGrace, graceUntilByCook, servedPurchaseWhere, NO_GRACE } from "./suspension";
 
 type Lang = "ar" | "en";
 
@@ -82,6 +87,8 @@ export async function registerCook(i: { firstName: string; lastName: string; ema
       return slugFree ? created : tx.homeCook.update({ where: { id: created.id }, data: { slug: fallbackSlug(created.id) } });
     });
     audit({ event: "account.register", actor: { role: "cook", id: cook.id, email }, ip: await clientIp() });
+    await notify("cook", cook.id, "application_received", { path: "/cook/pending" });
+    await notifyAdmins("admin_new_application", { type: phrasePair("mail.applicant.cook"), applicant: cook.kitchenName, path: "/admin/approvals" });
     return { id: cook.id };
   } catch (e) {
     if (isUniqueViolation(e)) takenEmail();
@@ -102,6 +109,8 @@ export async function registerDriver(i: { firstName: string; lastName: string; e
       data: { firstName: i.firstName.trim(), lastName: i.lastName.trim(), email, phone: i.phone, passwordHash: await hashPassword(i.password), preferredLanguage: i.preferredLanguage, vehicleType: i.vehicleType, plateNumber: i.plateNumber.trim(), idDocument, licenseDocument, vehicleRegistrationDocument },
     });
     audit({ event: "account.register", actor: { role: "driver", id: d.id, email }, ip: await clientIp() });
+    await notify("driver", d.id, "application_received", { path: "/driver/pending" });
+    await notifyAdmins("admin_new_application", { type: phrasePair("mail.applicant.driver"), applicant: displayName(d), path: "/admin/approvals" });
     return { id: d.id };
   } catch (e) {
     if (isUniqueViolation(e)) takenEmail();
@@ -240,7 +249,7 @@ export async function setDriverAvailability(driverId: number, available: boolean
 /** Changes a password after checking the current one; `validation` with field "current" when wrong. */
 export async function changePassword(portal: Portal, id: number, current: string, next: string): Promise<void> {
   const t = portal === "customer" ? prisma.customer : portal === "cook" ? prisma.homeCook : portal === "driver" ? prisma.driver : prisma.admin;
-  const acc = await (t as typeof prisma.customer).findUnique({ where: { id }, select: { passwordHash: true, email: true } });
+  const acc = await (t as typeof prisma.customer).findUnique({ where: { id }, select: { passwordHash: true, email: true, firstName: true, preferredLanguage: true } });
   if (!acc) throw new ServiceError("not_found");
   if (!(await bcrypt.compare(current, acc.passwordHash))) throw new ServiceError("validation", { field: "current", code: "wrong" });
   if (!passwordOk(next)) throw new ServiceError("validation", { field: "next", code: "password" }); // rule
@@ -248,6 +257,8 @@ export async function changePassword(portal: Portal, id: number, current: string
   // The other sessions of this account end; the one that made the change stays
   await renewSessionFingerprint(portal, id);
   audit({ event: "auth.password_changed", actor: { role: portal, id, email: acc.email }, ip: await clientIp() });
+  // security notice to the account owner
+  await mailAccount(acc, "password_changed", { portal: phrasePair(`mail.portal.${portal}`), path: portal === "customer" ? "/account" : portal === "cook" ? "/cook/settings" : portal === "driver" ? "/driver/account" : "/admin" });
 }
 
 // ---------------------------------------------------------------- addresses (customer)
@@ -488,8 +499,54 @@ export async function setAccountStatus(kind: AccountKind, id: number, status: Ac
   if (!before) throw new ServiceError("not_found");
   if (before.accountStatus === status) return;
   await (table as typeof prisma.customer).update({ where: { id }, data: { accountStatus: status } });
-  audit({ event: status === "suspended" ? "account.suspend" : "account.reactivate", actor: { role: "admin", id: adminId }, ip: await clientIp(), target: { type: kind, id }, before: { accountStatus: before.accountStatus }, after: status === "suspended" ? { accountStatus: status, reason: why } : { accountStatus: status } });
-  await notify(kind, id, status === "suspended" ? "account_suspended" : "account_reactivated", { ...(status === "suspended" ? { reason: why } : {}), path: kind === "customer" ? "/" : kind === "cook" ? "/cook" : "/driver" });
+  // a suspended cook keeps serving the active package holders until the last package ends (computed, suspension.ts)
+  const grace = status === "suspended" && kind === "cook" ? await cookGrace(id) : NO_GRACE;
+  audit({ event: status === "suspended" ? "account.suspend" : "account.reactivate", actor: { role: "admin", id: adminId }, ip: await clientIp(), target: { type: kind, id }, before: { accountStatus: before.accountStatus }, after: status === "suspended" ? { accountStatus: status, reason: why, ...(kind === "cook" ? { servesUntil: grace.until ? dateOnly(grace.until) : null } : {}) } : { accountStatus: status } });
+  if (status === "suspended" && kind === "cook" && grace.until) {
+    const until = dateVar(grace.until);
+    await notify("cook", id, "cook_suspended_grace", { reason: why, until, path: "/cook" });
+  } else {
+    await notify(kind, id, status === "suspended" ? "account_suspended" : "account_reactivated", { ...(status === "suspended" ? { reason: why } : { next: phrasePair(`mail.account_reactivated.${kind}`) }), path: kind === "customer" ? "/" : kind === "cook" ? "/cook" : "/driver" });
+  }
+  if (status !== "suspended") return;
+  // what the suspension leaves behind is cleaned; one failed step never undoes the suspension itself
+  try {
+    if (kind === "cook") await afterCookSuspended(id, adminId, why, grace.until);
+    if (kind === "driver") await releaseDriverOrders(id); // orders not yet collected go back to dispatch
+  } catch (err) {
+    console.error("[accounts.setAccountStatus] cleanup", kind, id, err);
+  }
+}
+
+/** A date as a readable e-mail value in both languages ("5 December 2026"). */
+function dateVar(d: Date): { ar: string; en: string } {
+  const opts = { day: "numeric", month: "long", year: "numeric" } as const;
+  return { ar: fmtDate(d, "ar", opts), en: fmtDate(d, "en", opts) };
+}
+
+/**
+ * After a home cook is suspended: the running or waiting featured ad is ended, the orders that
+ * will not be served are closed with their refunds (with a grace only the pending instant and
+ * scheduled orders; without one every order not yet out with a driver), and each customer with an
+ * active package is told the last day of service.
+ */
+async function afterCookSuspended(cookId: number, adminId: number, reason: string, until: Date | null): Promise<void> {
+  const ads = await prisma.featuredSubscription.findMany({ where: { cookId, status: { in: ["active", "pending"] } }, select: { id: true } });
+  // adminEnd is being extended with a reason and a refund of the remaining days; the suspension
+  // reason is passed as an extra argument so that both the present and the new signature work
+  const endAd = featuredAds.adminEnd as unknown as (adminId: number, id: number, reason?: string) => Promise<unknown>;
+  for (const ad of ads) {
+    try {
+      await endAd(adminId, ad.id, reason);
+    } catch (err) {
+      console.error("[accounts.afterCookSuspended] ad", ad.id, err);
+    }
+  }
+  await closeOrdersOfSuspendedCook(cookId, until === null);
+  if (!until) return;
+  const cook = await prisma.homeCook.findUnique({ where: { id: cookId }, select: { kitchenName: true } });
+  const holders = await prisma.packagePurchase.findMany({ where: servedPurchaseWhere(cookId), select: { customerId: true }, distinct: ["customerId"] });
+  for (const h of holders) await notify("customer", h.customerId, "kitchen_closing", { cook: cook?.kitchenName ?? "", until: dateVar(until), path: "/packages" });
 }
 
 export interface AccountSearchRow {
@@ -503,6 +560,8 @@ export interface AccountSearchRow {
   /** kitchen name for cooks, plate for drivers */
   extra: string | null;
   createdAt: Date;
+  /** cooks only: last expiry date among the active package purchases (the grace a suspension has or would have), else null */
+  servesUntil?: string | null;
 }
 
 export async function searchAccounts(q: string, kind?: AccountKind, limit = 50): Promise<AccountSearchRow[]> {
@@ -517,7 +576,8 @@ export async function searchAccounts(q: string, kind?: AccountKind, limit = 50):
   }
   if (!kind || kind === "cook") {
     const rows = await prisma.homeCook.findMany({ where: text(["firstName", "lastName", "email", "phone", "kitchenName"]) as Prisma.HomeCookWhereInput | undefined, take: limit, orderBy: { createdAt: "desc" } });
-    out.push(...rows.map((r) => ({ kind: "cook" as const, id: r.id, fullName: displayName(r), email: r.email, phone: r.phone, accountStatus: r.accountStatus, approvalStatus: r.approvalStatus, extra: r.kitchenName, createdAt: r.createdAt })));
+    const until = await graceUntilByCook(rows.map((r) => r.id));
+    out.push(...rows.map((r) => ({ kind: "cook" as const, id: r.id, fullName: displayName(r), email: r.email, phone: r.phone, accountStatus: r.accountStatus, approvalStatus: r.approvalStatus, extra: r.kitchenName, createdAt: r.createdAt, servesUntil: until.has(r.id) ? dateOnly(until.get(r.id)) : null })));
   }
   if (!kind || kind === "driver") {
     const rows = await prisma.driver.findMany({ where: text(["firstName", "lastName", "email", "phone", "plateNumber"]) as Prisma.DriverWhereInput | undefined, take: limit, orderBy: { createdAt: "desc" } });

@@ -10,6 +10,7 @@
 // prepaid fee. Bookings take the same kitchen-row lock as placeOrder and respect the meal's daily
 // quantity. The money rules themselves are pure functions in src/domain/package-day.ts.
 import type { OrderStatus, PaymentStatus, Prisma, PurchaseStatus } from "@prisma/client";
+import { audit } from "@/server/audit";
 import { publish, room } from "@/server/events";
 import { fileUrl } from "@/server/providers/storage";
 import { getSettings } from "@/server/settings";
@@ -22,7 +23,8 @@ import { portionsLeft } from "@/domain/daily-quantity";
 import { deliveryFeeFromSettings } from "@/domain/fee";
 import { canSwitchDay, dayFeeState, packageDayFee, switchEffect, METHOD_AFTER_UNPAID_FEE, type DayFee, type DayFeeState, type DayMethod, type SwitchEffect } from "@/domain/package-day";
 import { packageCreditAmount } from "@/domain/wallet";
-import { phrasePair, reasonVar } from "@/server/mail/templates";
+import { dateVar, phrasePair, reasonVar } from "@/server/mail/templates";
+import { atDeliveryLimit } from "@/domain/dispatch-rules";
 import { haversineKm } from "@/lib/geo";
 import { fmtAmount, pct, round2, toNumber } from "@/lib/money";
 import { generatePin } from "@/lib/pin";
@@ -33,6 +35,7 @@ import { createPayment, startCardPayment } from "./payments";
 import { capacityOfDay, capacityProblem, mealAvailableOn, portionsLeftOn, warnIfDayFull, weekdayClosed } from "./quotes";
 import { startDispatch, stopDispatch } from "./dispatch";
 import { createPendingRefund } from "./refunds";
+import { cookServing } from "./suspension";
 import { clampLimit, orderDayWhere, prisma, runAfter, ACTIVE_STATUSES, CAPACITY_STATUSES, FINAL_STATUSES, type AfterCommit, type Db } from "./shared";
 
 const BOOKED_STATUSES: OrderStatus[] = ["pending", "preparing", "ready", "on_the_way", "delivered"];
@@ -100,6 +103,9 @@ function toCookPackage(p: Prisma.PackageGetPayload<{ include: { meals: { include
 const cookPackageInclude = { meals: { include: { meal: { select: { name: true, isActive: true } } } }, purchases: { select: { status: true } } } as const;
 
 export async function createPackage(cookId: number, i: PackageInput): Promise<CookPackageRow> {
+  // a suspended cook serves the existing package holders only: no new package (suspension.ts)
+  const owner = await prisma.homeCook.findUnique({ where: { id: cookId }, select: { accountStatus: true } });
+  if (owner?.accountStatus !== "active") throw new ServiceError("account_suspended");
   const { validityDays } = await validatePackage(cookId, i);
   const p = await prisma.package.create({
     data: { cookId, name: i.name.trim(), description: i.description.trim(), mealsCount: i.mealsCount, price: round2(i.price), validityDays, isActive: i.isActive ?? true, meals: { create: i.meals.map((m) => ({ mealId: m.mealId, quantity: m.quantity ?? null })) } },
@@ -283,7 +289,7 @@ export async function activatePurchase(purchaseId: number): Promise<void> {
   const upd = await prisma.packagePurchase.updateMany({ where: { id: purchaseId, status: "pending" }, data: { status: "active", purchasedAt: new Date(), expiresAt: toDbDate(expiryDate(today, p.package.validityDays)) } });
   if (upd.count === 0) return;
   await runAfter([
-    () => notify("customer", p.customerId, "purchase_activated", { package: p.package.name, cook: p.package.cook.kitchenName, count: p.totalMeals, date: expiryDate(today, p.package.validityDays), path: `/packages/${p.id}` }),
+    () => notify("customer", p.customerId, "purchase_activated", { package: p.package.name, cook: p.package.cook.kitchenName, count: p.totalMeals, date: dateVar(expiryDate(today, p.package.validityDays)), path: `/packages/${p.id}` }),
     () => notify("cook", p.package.cook.id, "package_bought", { package: p.package.name, customer: displayName(p.customer), amount: fmtAmount(p.totalPaid), path: "/cook/packages" }),
     () => publish({ type: "refresh", rooms: [room.customer(p.customerId), room.cook(p.package.cook.id)], data: { purchaseId } }),
   ]);
@@ -562,6 +568,8 @@ async function validateBooking(customerId: number, purchaseId: number, date: str
   const p = await prisma.packagePurchase.findFirst({ where: { id: purchaseId, customerId }, include: { package: { include: { cook: true, meals: { include: { meal: { include: { days: true } } } } } }, orders: { include: { items: true } } } });
   if (!p) throw new ServiceError("not_found");
   if (p.status !== "active") throw new ServiceError("invalid_state");
+  // the kitchen must still serve: active, or suspended inside its grace (never suspended with no grace)
+  if ((await cookServing(p.package.cook, now)) === "closed") throw new ServiceError("account_suspended");
   const today = riyadhDateString(now);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today) throw new ServiceError("lead_time");
   if (date > dateOnly(p.expiresAt)) throw new ServiceError("no_credit", { reason: "expired" });
@@ -737,7 +745,7 @@ export async function bookDay(customerId: number, purchaseId: number, date: stri
   });
   const o = created.order;
   const after: AfterCommit = [
-    () => notify("cook", cook.id, "new_order", { id: o.id, customer: customer ? displayName(customer) : "", count: 1, amount: fmtAmount(o.totalAmount), type: phrasePair("mail.type.package"), status: phrasePair(autoAccept ? "mail.new_order.auto" : "mail.new_order.manual"), path: `/cook/orders/${o.id}` }),
+    () => notify("cook", cook.id, "new_package_order", { id: o.id, customer: customer ? displayName(customer) : "", package: t.purchase.package.name, date: dateVar(date), status: phrasePair(autoAccept ? "mail.new_order.auto" : "mail.new_order.manual"), path: `/cook/orders/${o.id}` }),
     () => warnIfDayFull(cook.id, date),
     () => publish({ type: "order", rooms: [room.order(o.id), room.customer(customerId), room.cook(cook.id), room.admin()], data: { orderId: o.id, status: o.status, event: "booked" } }),
   ];
@@ -763,6 +771,11 @@ export async function rescheduleBooking(customerId: number, orderId: number, new
   const mealId = newMealId ?? o.items[0]?.mealId;
   if (!mealId) throw new ServiceError("validation", { field: "meal" });
   const t = await validateBooking(customerId, o.purchaseId!, newDate, newWindowStart, mealId, now, o.id);
+  const oldDate = dateOnly(o.scheduledDate);
+  const oldWindow = `${o.windowStart ?? ""}–${o.windowEnd ?? ""}`;
+  const driverId = o.fulfillmentType === "delivery" ? o.driverId : null;
+  // a driver who accepted this day keeps it on the new day, unless that day is already full for that driver
+  let driverReleased = false;
   await prisma.$transaction(async (tx) => {
     // The same kitchen lock and re-checks as a new booking (capacity, the meal's daily quantity)
     await lockKitchen(tx, o.cookId);
@@ -774,11 +787,26 @@ export async function rescheduleBooking(customerId: number, orderId: number, new
       where: { id: o.id },
       data: { scheduledDate: toDbDate(newDate), windowStart: t.window.start, windowEnd: t.window.end, subtotal: t.meal.price, totalAmount: round2(t.meal.price + toNumber(o.deliveryFee)), items: { create: [{ mealId: t.meal.id, quantity: 1, unitPrice: t.meal.price, lineTotal: t.meal.price }] } },
     });
+    if (driverId && newDate !== oldDate) {
+      // the driver's other deliveries on the new day (this order is not counted with them)
+      const others = (await tx.order.findMany({ where: { driverId, id: { not: o.id }, status: { in: ACTIVE_STATUSES }, scheduledDate: toDbDate(newDate) }, select: { id: true } })).length;
+      if (atDeliveryLimit(others, int(settings, "max_active_deliveries_per_driver"))) {
+        await tx.order.update({ where: { id: o.id }, data: { driverId: null, dispatchState: null } });
+        driverReleased = true;
+      }
+    }
   });
+  const newWindow = `${t.window.start}–${t.window.end}`;
+  const kitchen = o.purchase!.package.cook.kitchenName;
   await runAfter([
-    () => notify("cook", o.cookId, "booking_changed", { id: o.id, date: newDate, window: `${t.window.start}–${t.window.end}`, path: `/cook/orders/${o.id}` }),
+    () => notify("cook", o.cookId, "booking_changed", { id: o.id, date: dateVar(newDate), window: newWindow, path: `/cook/orders/${o.id}` }),
+    ...(driverId && driverReleased
+      ? [() => notify("driver", driverId, "delivery_cancelled", { id: o.id, cook: kitchen, date: dateVar(oldDate), window: oldWindow, reason: phrasePair("mail.delivery_reason.rescheduled_full", { newDate: dateVar(newDate) }), path: "/driver" })]
+      : driverId && (newDate !== oldDate || newWindow !== oldWindow)
+        ? [() => notify("driver", driverId, "delivery_rescheduled", { id: o.id, cook: kitchen, oldDate: dateVar(oldDate), oldWindow, date: dateVar(newDate), window: newWindow, path: `/driver/orders/${o.id}` })]
+        : []),
     () => warnIfDayFull(o.cookId, newDate),
-    () => publish({ type: "order", rooms: [room.order(o.id), room.customer(customerId), room.cook(o.cookId), room.admin()], data: { orderId: o.id, status: o.status, event: "rescheduled" } }),
+    () => publish({ type: "order", rooms: [room.order(o.id), room.customer(customerId), room.cook(o.cookId), room.admin(), ...(driverId ? [room.driver(driverId)] : [])], data: { orderId: o.id, status: o.status, event: "rescheduled" } }),
   ]);
 }
 
@@ -800,8 +828,10 @@ export async function cancelBooking(customerId: number, orderId: number): Promis
     await tx.packagePurchase.update({ where: { id: o.purchaseId! }, data: { remainingMeals: { increment: 1 } } });
     return settleDayFee(tx, o.payment, "customer");
   });
+  const cancelledDriver = o.fulfillmentType === "delivery" ? o.driverId : null;
   await runAfter([
     () => notify("cook", o.cookId, "order_cancelled", { id: o.id, reason: reasonVar("customer"), path: `/cook/orders/${o.id}` }),
+    ...(cancelledDriver ? [() => notify("driver", cancelledDriver, "delivery_cancelled", { id: o.id, cook: o.purchase!.package.cook.kitchenName, date: dateVar(dateOnly(o.scheduledDate)), window: `${o.windowStart ?? ""}–${o.windowEnd ?? ""}`, reason: phrasePair("mail.delivery_reason.cancelled"), path: "/driver" })] : []),
     () => publish({ type: "order", rooms: [room.order(o.id), room.customer(customerId), room.cook(o.cookId), room.admin(), ...(o.driverId ? [room.driver(o.driverId)] : [])], data: { orderId: o.id, status: "cancelled", event: "cancelled" } }),
   ]);
   return { refund };
@@ -823,6 +853,7 @@ export async function switchPackageDay(customerId: number, orderId: number, to: 
   const now = new Date();
   const o = await bookingOrder(customerId, orderId);
   const purchase = o.purchase!;
+  if ((await cookServing(purchase.package.cook, now)) === "closed") throw new ServiceError("account_suspended");
   const settings = await getSettings();
   const cutoff = purchase.package.cook.packageChangeHours ?? int(settings, "package_change_cutoff_default_hours");
   const from: DayMethod = o.fulfillmentType;
@@ -866,10 +897,11 @@ export async function switchPackageDay(customerId: number, orderId: number, to: 
   if (to === "pickup") await stopDispatch(o.id, now);
   // a paid fee is reused: release the day to drivers the same way a fresh payment does
   if (reusePaid) await dayFeePaid(o.id, o.payment!.id);
-  const date = dateOnly(o.scheduledDate);
+  const date = dateVar(dateOnly(o.scheduledDate));
   await runAfter([
     () => notify("cook", o.cookId, "booking_method_changed", { id: o.id, date, method: phrasePair(`mail.method.${to}`), path: `/cook/orders/${o.id}` }),
     ...(releasedDriver ? [() => ping("driver", releasedDriver, "order_released", { orderId: o.id })] : []),
+    ...(releasedDriver ? [() => notify("driver", releasedDriver, "delivery_cancelled", { id: o.id, cook: purchase.package.cook.kitchenName, date, window: `${o.windowStart ?? ""}–${o.windowEnd ?? ""}`, reason: phrasePair("mail.delivery_reason.pickup"), path: "/driver" })] : []),
     () => publish({ type: "order", rooms: [room.order(o.id), room.customer(customerId), room.cook(o.cookId), room.admin(), ...(releasedDriver ? [room.driver(releasedDriver)] : [])], data: { orderId: o.id, status: o.status, event: "method_changed", method: to } }),
   ]);
   const payUrl = paymentId ? await startCardPayment(paymentId, dayReturnUrl(purchase.id, o.id)) : undefined;
@@ -909,7 +941,7 @@ export async function revertUnpaidDayFee(orderId: number, now: Date = new Date()
   });
   if (upd.count === 0) return false;
   await stopDispatch(o.id, now);
-  const date = dateOnly(o.scheduledDate);
+  const date = dateVar(dateOnly(o.scheduledDate));
   await runAfter([
     () => notify("customer", o.customerId, "day_fee_unpaid", { id: o.id, date, cook: o.cook.kitchenName, path: o.purchaseId ? `/packages/${o.purchaseId}` : `/orders/${o.id}` }),
     () => notify("cook", o.cookId, "booking_method_changed", { id: o.id, date, method: phrasePair(`mail.method.${METHOD_AFTER_UNPAID_FEE}`), path: `/cook/orders/${o.id}` }),
@@ -934,11 +966,43 @@ export async function creditCookIfDue(purchaseId: number, tx?: Db): Promise<bool
   return true;
 }
 
+/**
+ * The administrator stops a package together with its refund (2026-12 review): the purchase becomes
+ * cancelled, so no day can be booked from it and it is never credited; days booked but not yet
+ * ready are cancelled, and a delivery fee paid for such a day is refunded. Returns false when the
+ * purchase was not active.
+ */
+export async function adminCancelPurchase(adminId: number, purchaseId: number): Promise<boolean> {
+  const now = new Date();
+  const p = await prisma.packagePurchase.findUnique({ where: { id: purchaseId }, include: { package: { select: { name: true, cookId: true, cook: { select: { kitchenName: true } } } }, orders: { where: { status: { in: ["pending", "preparing"] } }, include: { payment: { select: { id: true, status: true } } } } } });
+  if (!p) return false;
+  const done = await prisma.$transaction(async (tx) => {
+    const upd = await tx.packagePurchase.updateMany({ where: { id: purchaseId, status: "active" }, data: { status: "cancelled" } });
+    if (upd.count === 0) return false;
+    for (const o of p.orders) {
+      const c = await tx.order.updateMany({ where: { id: o.id, status: { in: ["pending", "preparing"] } }, data: { status: "cancelled", cancelledAt: now, cancelReason: "package_cancelled" } });
+      if (c.count) await settleDayFee(tx, o.payment, "package_cancelled");
+    }
+    return true;
+  });
+  if (!done) return false;
+  for (const o of p.orders) if (o.fulfillmentType === "delivery") await stopDispatch(o.id, now);
+  audit({ event: "package.cancel", actor: { role: "admin", id: adminId }, target: { type: "purchase", id: purchaseId }, before: { status: "active" }, after: { status: "cancelled", cancelledDays: p.orders.map((o) => o.id) } });
+  await runAfter([
+    () => notify("customer", p.customerId, "package_cancelled", { package: p.package.name, cook: p.package.cook.kitchenName, path: `/packages/${purchaseId}` }),
+    ...p.orders.map((o) => () => notify("cook", o.cookId, "order_cancelled", { id: o.id, reason: reasonVar("package_cancelled"), path: `/cook/orders/${o.id}` })),
+    ...p.orders.filter((o) => o.driverId && o.fulfillmentType === "delivery").map((o) => () => notify("driver", o.driverId!, "delivery_cancelled", { id: o.id, cook: p.package.cook.kitchenName, date: dateVar(o.scheduledDate ?? now), window: o.windowStart ?? "", reason: phrasePair("mail.delivery_reason.cancelled"), path: "/driver" })),
+    ...p.orders.map((o) => () => publish({ type: "order", rooms: [room.order(o.id), room.customer(o.customerId), room.cook(o.cookId), room.admin(), ...(o.driverId ? [room.driver(o.driverId)] : [])], data: { orderId: o.id, status: "cancelled", event: "cancelled" } })),
+  ]);
+  return true;
+}
+
 /** Worker, daily: credits cooks for purchases active for the configured days with no order at all. */
 export async function creditUnbookedPurchases(now: Date = new Date()): Promise<number> {
   const settings = await getSettings();
   const cutoff = new Date(now.getTime() - int(settings, "package_unbooked_credit_days") * 86_400_000);
-  const rows = await prisma.packagePurchase.findMany({ where: { status: "active", cookCreditedAt: null, purchasedAt: { lte: cutoff }, orders: { none: {} } }, select: { id: true } });
+  // a cancelled or rejected booking is not a booking: such a purchase still counts as unbooked
+  const rows = await prisma.packagePurchase.findMany({ where: { status: "active", cookCreditedAt: null, purchasedAt: { lte: cutoff }, orders: { none: { status: { notIn: ["cancelled", "rejected"] } } } }, select: { id: true } });
   let n = 0;
   for (const r of rows) if (await creditCookIfDue(r.id)) n++;
   return n;
@@ -949,8 +1013,9 @@ export async function expirePackages(now: Date = new Date()): Promise<number> {
   const today = riyadhDateString(now);
   const rows = await prisma.packagePurchase.findMany({ where: { status: "active", expiresAt: { lt: toDbDate(today) } }, include: { package: { include: { cook: { select: { kitchenName: true } } } } } });
   for (const p of rows) {
+    await creditCookIfDue(p.id); // a package that ends without ever being credited is credited now: its money was paid
     const upd = await prisma.packagePurchase.updateMany({ where: { id: p.id, status: "active" }, data: { status: "expired" } });
-    if (upd.count) await notify("customer", p.customerId, "package_expired", { package: p.package.name, cook: p.package.cook.kitchenName, date: dateOnly(p.expiresAt), path: `/packages/${p.id}` });
+    if (upd.count) await notify("customer", p.customerId, "package_expired", { package: p.package.name, cook: p.package.cook.kitchenName, date: dateVar(p.expiresAt), path: `/packages/${p.id}` });
   }
   return rows.length;
 }
@@ -963,7 +1028,7 @@ export async function warnExpiring(now: Date = new Date()): Promise<number> {
   const rows = await prisma.packagePurchase.findMany({ where: { status: "active", expiryWarnedAt: null, remainingMeals: { gt: 0 }, expiresAt: { gte: toDbDate(today), lte: toDbDate(limit) } }, include: { package: { include: { cook: { select: { kitchenName: true } } } } } });
   for (const p of rows) {
     const upd = await prisma.packagePurchase.updateMany({ where: { id: p.id, expiryWarnedAt: null }, data: { expiryWarnedAt: now } });
-    if (upd.count) await notify("customer", p.customerId, "package_expiring", { package: p.package.name, cook: p.package.cook.kitchenName, date: dateOnly(p.expiresAt), count: p.remainingMeals, path: `/packages/${p.id}` });
+    if (upd.count) await notify("customer", p.customerId, "package_expiring", { package: p.package.name, cook: p.package.cook.kitchenName, date: dateVar(p.expiresAt), count: p.remainingMeals, path: `/packages/${p.id}` });
   }
   return rows.length;
 }

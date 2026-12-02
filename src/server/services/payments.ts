@@ -197,7 +197,9 @@ export async function markPaymentPaid(paymentId: number, info: { cardType?: stri
     if (p.purchase.status === "pending") await activatePurchase(p.purchase.id);
     else if (p.purchase.status === "cancelled") await createPendingRefund(null, { paymentId, amount: toNumber(p.amount), reason: "payment_timeout" });
   } else if (p.featured) {
-    await activateFeatured(p.featured.id);
+    // paid after the ad was cancelled (time limit, or ended by the administrator): the money goes back
+    if (p.featured.status === "cancelled") await createPendingRefund(null, { paymentId, amount: toNumber(p.amount), reason: "payment_timeout" });
+    else await activateFeatured(p.featured.id);
   }
 }
 
