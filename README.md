@@ -26,8 +26,8 @@ npm run setup
 npm run dev
 ```
 
-4. Open http://localhost:3100 in the browser. The home page lists the cities stored in the database.
-   A customer can create an account at `/register` and sign in at `/login`.
+4. Open http://localhost:3100 in the browser. The home page shows the kitchens near the customer.
+   Sign in at `/login` with one of the example customers, or create a new account at `/register`.
 
 `npm run setup` creates the `.env` file, starts the database, creates the tables and adds the
 starting data. You only need it the first time (and again if you delete the database).
@@ -43,8 +43,8 @@ uses the password `HomeBite123`; the seed prints the e-mails when it finishes.
 
 ## Accounts
 
-Customers, cooks, drivers and the administrator have separate accounts and separate pages. This
-part of the project has the customer account pages:
+Customers, cooks, drivers and the administrator have separate accounts and separate pages. The
+customer account pages are:
 
 | Page | What it does |
 |---|---|
@@ -54,6 +54,37 @@ part of the project has the customer account pages:
 | `/logout` | Sign out |
 
 The website is in Arabic and English. The texts are in `src/i18n/messages`.
+
+## The customer side
+
+The customer can now do a full order, from choosing a kitchen to paying:
+
+| Page | What it does |
+|---|---|
+| `/` | Home: the kitchens that deliver to the customer's location, with search and categories |
+| `/cooks/[slug]` | The page of one kitchen and its menu |
+| `/cart` | The cart: quantities, delivery or self-pickup, now or on a later day |
+| `/checkout` | Choose the address and the payment method, then confirm the order |
+| `/pay/[paymentId]` | The payment page for card payments |
+| `/orders` | The customer's orders |
+| `/orders/[id]` | One order: its status, the delivery PIN, the driver card, cancel and rate |
+| `/account` | The customer's profile |
+| `/account/addresses` | Saved addresses; a new address is chosen on a map |
+
+How an order works:
+
+1. The customer adds meals from one kitchen to the cart and chooses delivery or self-pickup.
+2. At checkout the website calculates the delivery fee from the distance and the platform settings.
+3. The customer pays by card on the payment page, or chooses cash.
+4. The order is sent to the cook, and the customer gets a 4 digit PIN to give to the driver.
+
+To try a card payment use the card number `4111 1111 1111 1111` with any future expiry date and any
+3 digits. The number `4000 0000 0000 0002` is refused, to test a failed payment.
+
+The links to packages, chats and notifications do not open yet. Those pages, and the cook, driver
+and administrator pages, are the next parts of the project.
+
+## Database commands
 
 | Command | What it does |
 |---|---|
@@ -77,11 +108,13 @@ server.ts              starts the website
 src/
   app/                 the pages of the website
   components/          parts of pages used in more than one place (forms, buttons, navigation)
+  components/customer/ the cart, the menu list, the address picker and other customer parts
   domain/              the rules of the platform (settings, statuses, fees, limits)
   i18n/                the Arabic and English texts
   lib/                 small helpers (money, time, validation)
   server/              sign-in, sessions, e-mail, file storage and the database connection
-  server/services/     the code that reads and writes the data
+  server/providers/    e-mail, file storage and payment, each one can be changed in .env
+  server/services/     the code that reads and writes the data (orders, payments, refunds, ...)
 public/                the logo and the fonts
 seed-assets/           example pictures for the kitchens and meals
 docker-compose.yml     the database server (PostgreSQL in Docker)

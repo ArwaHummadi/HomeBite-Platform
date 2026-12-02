@@ -20,7 +20,7 @@ export const ALLERGIES: ListItem[] = [
   { key: "soy", ar: "صويا", en: "Soy" },
 ];
 
-// Meal categories. The user asked for a detailed list so the customer can filter well.
+// Meal categories. The list is detailed so the customer can filter well.
 export const CATEGORIES: ListItem[] = [
   { key: "rice_dishes", ar: "أرز ومندي وكبسة", en: "Rice dishes (kabsa, mandi)" },
   { key: "traditional", ar: "أكلات شعبية", en: "Traditional dishes" },
