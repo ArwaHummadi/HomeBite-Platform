@@ -14,6 +14,7 @@ export * as refunds from "./refunds";
 export * as notifications from "./notifications";
 export * as chat from "./chat";
 export * as ratings from "./ratings";
+export * as reports from "./reports";
 export * as featured from "./featured";
 export * as locations from "./locations";
 export * as cities from "./cities";

@@ -81,8 +81,39 @@ How an order works:
 To try a card payment use the card number `4111 1111 1111 1111` with any future expiry date and any
 3 digits. The number `4000 0000 0000 0002` is refused, to test a failed payment.
 
-The links to packages, chats and notifications do not open yet. Those pages, and the cook, driver
-and administrator pages, are the next parts of the project.
+## Packages
+
+A cook can sell a package: a number of meals for one price, used over several days. The customer
+buys the package once, then books each day from a calendar.
+
+| Page | What it does |
+|---|---|
+| `/packages` | The packages the customer bought |
+| `/packages/buy/[packageId]` | Buy a package from a kitchen |
+| `/packages/[purchaseId]` | The calendar of one package: book a day, choose the meal, cancel a day |
+
+## The cook side
+
+Cooks have their own pages under `/cook`. A new cook registers at `/cook/register` and uploads the
+documents; the account stays pending until the administrator approves it. To try the pages, sign in
+at `/cook/login` with one of the example cooks, for example `khatoon.kitchen@mail.com`.
+
+| Page | What it does |
+|---|---|
+| `/cook` | Dashboard: open or close the kitchen, today's orders and numbers |
+| `/cook/menu` | The meals: add, edit, photo, price, available or not |
+| `/cook/hours` | Working hours for each day of the week |
+| `/cook/calendar` | The days of the month: close a day or set its capacity |
+| `/cook/orders` | The orders: accept, refuse, mark as ready |
+| `/cook/packages` | The packages the cook sells |
+| `/cook/reports` | Sales by day and by meal, with a CSV download |
+| `/cook/wallet` | Earnings after the platform commission |
+| `/cook/featured` | Ask for a featured place on the home page |
+| `/cook/ratings` | Ratings from customers |
+| `/cook/settings` | Kitchen details, location and password |
+
+The links to chats and notifications do not open yet. Those pages, and the driver and administrator
+pages, are the next parts of the project.
 
 ## Database commands
 
@@ -109,6 +140,7 @@ src/
   app/                 the pages of the website
   components/          parts of pages used in more than one place (forms, buttons, navigation)
   components/customer/ the cart, the menu list, the address picker and other customer parts
+  components/cook/     parts of the cook pages (registration steps, switches, PIN entry)
   domain/              the rules of the platform (settings, statuses, fees, limits)
   i18n/                the Arabic and English texts
   lib/                 small helpers (money, time, validation)
