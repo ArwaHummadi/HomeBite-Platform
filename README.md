@@ -51,18 +51,40 @@ The website has four sides:
 | `npm run db:reset` | Delete the data and add the sample data again |
 | `npm test` | Run the tests |
 
-## Folders
+## Project structure
 
 ```
-src/app/          the pages
-src/components/   parts used inside the pages
-src/server/       sign-in, database and the code that reads and writes the data
-src/domain/       the rules of the platform (fees, statuses, limits)
-src/i18n/         the Arabic and English texts
-src/worker/       jobs that run in the background
-prisma/           the database tables and the sample data
-sample-images/    pictures used by the sample data
-public/           the logo and the fonts
-scripts/          the setup commands
-tests/            the tests
+prisma/
+  schema.prisma        the tables
+  migrations/          SQL that creates the tables
+  seed.ts              adds the sample data
+  seed/data.ts         the cities and the sample data
+src/
+  app/                 the pages of the website
+  app/(customer)/      customer pages (home, cart, checkout, orders, packages)
+  app/cook/            cook pages (menu, orders, hours, packages, reports)
+  app/driver/          driver pages (offers, deliveries, wallet)
+  app/admin/           administrator pages (approvals, orders, refunds, settings)
+  app/api/             addresses the pages call in the background
+  components/          parts of pages used in more than one place (forms, buttons, navigation)
+  components/customer/ the cart, the menu list, the address picker and other customer parts
+  components/cook/     parts of the cook pages
+  components/driver/   parts of the driver pages
+  components/admin/    parts of the administrator pages
+  domain/              the rules of the platform (settings, statuses, fees, limits)
+  i18n/                the Arabic and English texts
+  lib/                 small helpers (money, time, validation)
+  server/              sign-in, sessions, e-mail, file storage and the database connection
+  server/providers/    e-mail, file storage and payment, each one can be changed in .env
+  server/services/     the code that reads and writes the data (orders, payments, refunds, ...)
+  worker/              the worker: jobs that run in the background
+tests/unit/            unit tests
+tests/e2e/             end-to-end tests
+scripts/setup.ts       the npm run setup command
+server.ts              starts the website
+public/                the logo and the fonts
+sample-images/         pictures for the sample kitchens and meals
+docker-compose.yml     the database server (PostgreSQL in Docker)
+Dockerfile             builds the website for a server
+.env.example           example settings; copied to .env on your computer
 ```
