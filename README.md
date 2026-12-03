@@ -4,7 +4,9 @@ Web platform connecting home cooks with customers and drivers.
 
 HomeBite lets home cooks (الأسر المنتجة) sell their meals online. Customers order meals from
 cooks near them, drivers deliver the orders, and an administrator manages the platform.
-The project is developed in steps; this repository grows as each part is completed.
+The four sides of the platform are now in this repository: customer, cook, driver and administrator.
+
+A short guide in Arabic is in `README-ar.md`.
 
 ## Technology
 
@@ -156,7 +158,51 @@ These tools exist only on our computers, never on a real website:
   drivers on a map, offer an order to drivers, skip a waiting time, see the e-mails and the card
   payments, and start again with fresh example data.
 
-The administrator pages are the next part of the project.
+## The administrator side
+
+The administrator signs in at `/admin/login`. There is no registration page for administrators; the
+example administrator is `nawaf.alsaeed@homebite.sa`.
+
+| Page | What it does |
+|---|---|
+| `/admin` | Dashboard: today's numbers and what is waiting |
+| `/admin/approvals` | New cooks and drivers: see their documents, approve or reject with a reason |
+| `/admin/orders` | All orders, with filters by day, cook, driver, status and type |
+| `/admin/refunds` | Approve refunds and record compensations |
+| `/admin/settlement` | What the platform owes each cook and driver, and the transfers made |
+| `/admin/reports` | Platform reports for a period, with a CSV download |
+| `/admin/featured` | The featured places on the home page |
+| `/admin/accounts` | Search every account, suspend or reactivate it |
+| `/admin/settings` | The platform settings |
+| `/admin/cities` | The cities |
+| `/admin/audit` | The audit log: who did what and when |
+
+Every number of the platform (commission, delivery fee, distances, waiting times, package validity)
+is a setting the administrator can change at `/admin/settings`. The code does not fix any of them.
+
+## Tests
+
+| Command | What it does |
+|---|---|
+| `npm test` | Unit tests of the rules of the platform (fees, capacity, packages, driver offers, sessions) |
+| `npm run test:e2e` | End-to-end tests in a real browser: they open the pages of the four sides |
+| `npm run typecheck` | Checks the TypeScript types |
+
+The end-to-end tests need the website running (`npm run dev`) with the example data, and they use
+Microsoft Edge. Some of them change the example data, so run `npm run db:reset` after them.
+
+## More documents
+
+- `docs/ARCHITECTURE.md` explains how the code is organised, the pages of each side, the services,
+  the life of an order and the small differences between the database and our ERD.
+- `docs/ARABIC-STYLE.md` has the rules we follow for the Arabic texts of the website.
+
+## Putting the website online
+
+The `Dockerfile` builds the website. `railway.json` and `railway.worker.json` are for Railway: one
+service for the website and one for the worker, with a PostgreSQL database. The settings of
+`.env.example` are added as variables of the services. On a real website `APP_ENV` is `production`,
+and then the testing tools do not exist.
 
 ## Database commands
 
@@ -180,6 +226,10 @@ prisma/
 scripts/setup.ts       the npm run setup command
 server.ts              starts the website
 src/worker/            the worker: jobs that run in the background
+tests/unit/            unit tests
+tests/e2e/             end-to-end tests
+docs/                  more documents about the code
+Dockerfile             builds the website for a server
 src/
   app/                 the pages of the website
   components/          parts of pages used in more than one place (forms, buttons, navigation)
@@ -187,6 +237,7 @@ src/
   components/cook/     parts of the cook pages (registration steps, switches, PIN entry)
   components/driver/   parts of the driver pages (offers, location sharing, PIN entry)
   components/testlab/  the Test Lab screens
+  components/admin/    parts of the administrator pages
   domain/              the rules of the platform (settings, statuses, fees, limits)
   i18n/                the Arabic and English texts
   lib/                 small helpers (money, time, validation)
