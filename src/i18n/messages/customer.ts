@@ -378,7 +378,7 @@ export const customerMessages = defineMessages({
   "cust.addr.deleteYes": { ar: "نعم، حذف العنوان", en: "Yes, delete it" },
   "cust.addr.saved": { ar: "تم حفظ العنوان.", en: "The address was saved." },
 
-  // service error codes (ARCHITECTURE "Errors")
+  // service error codes
   "err.not_found": { ar: "تعذّر العثور على المطلوب. قد يكون قد حُذف أو لم يعد متاحاً؛ يُرجى العودة إلى الصفحة الرئيسية.", en: "We could not find it. It may have been removed or is no longer available; please go back to the home page." },
   "err.forbidden": { ar: "هذا الإجراء غير متاح لهذا الحساب. يُرجى تسجيل الدخول بالحساب المناسب.", en: "This action is not available for this account. Please log in with the right account." },
   "err.account_suspended": { ar: "المطبخ مغلق مؤقتاً ولا يستقبل طلبات أو حجوزات جديدة.", en: "The kitchen is temporarily closed and takes no new orders or bookings." },

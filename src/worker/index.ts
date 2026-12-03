@@ -1,4 +1,4 @@
-// Jobs worker (ARCHITECTURE "Worker", D3 technology table). Runs beside the web process and uses
+// Jobs worker (D3 technology table). Runs beside the web process and uses
 // the same services, so no rule is duplicated here. The jobs themselves are listed in
 // src/worker/jobs.ts (also used by the Test Lab clock to run one job once):
 //   every 5 s   dispatch waves, unpaid card payments, cook response timeout

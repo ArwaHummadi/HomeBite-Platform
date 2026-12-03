@@ -48,7 +48,7 @@ export default function AddressPicker({
   const [mapOpen, setMapOpen] = useState(false);
   const [mapPoint, setMapPoint] = useState<{ lat: number; lng: number } | null>(null);
 
-  // No position in the URL: come back to the last choice of this browser (ARCHITECTURE "/").
+  // No position in the URL: come back to the last choice of this browser.
   useEffect(() => {
     if (hasParams) return;
     const saved = readLoc();

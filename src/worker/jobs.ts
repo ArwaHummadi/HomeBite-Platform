@@ -1,4 +1,4 @@
-// The worker's jobs as one list (ARCHITECTURE "Worker"). src/worker/index.ts schedules them; the Test
+// The worker's jobs as one list. src/worker/index.ts schedules them; the Test
 // Lab clock runs one of them once with the same function, so a test
 // proves the real rule instead of faking state. This file starts nothing by itself and does not load
 // the startup check, so the web process can import it.

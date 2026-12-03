@@ -1,6 +1,6 @@
 // Notifications (D2 I.9): one call sends the e-mail (templates, recipient's language) and the live
 // event to the account's personal room. There is no notification table: the notification pages
-// derive their list from the business timestamps of the ERD (ARCHITECTURE "notifications.ts").
+// derive their list from the business timestamps of the ERD.
 import { after } from "next/server";
 import { logError } from "@/server/audit";
 import { publish, room } from "@/server/events";

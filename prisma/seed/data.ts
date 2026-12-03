@@ -35,7 +35,7 @@ export interface MealSeed {
   description: string;
   category: string;
   price: number;
-  /** file name in seed-assets/meals without extension */
+  /** file name in sample-images/meals without extension */
   photo: string;
   prep: number | null;
   allergens: string | null;

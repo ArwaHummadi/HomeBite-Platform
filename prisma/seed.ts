@@ -1,4 +1,4 @@
-// HomeBite demo seed (docs/ARCHITECTURE.md, section "Seed").
+// HomeBite demo seed.
 // Idempotent: truncates every table, then inserts a complete Jubail demo whose dates are relative
 // to now. Amounts are frozen with the same domain functions the services use (fee, commission,
 // wallet transactions), so the demo data obeys the business rules. Run: npx tsx prisma/seed.ts

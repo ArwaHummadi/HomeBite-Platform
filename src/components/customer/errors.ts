@@ -1,5 +1,5 @@
 // Code -> text maps for the customer forms: the auth form codes plus every service error code
-// (ARCHITECTURE "Errors": the page maps codes to t("err.<code>")).
+// (the page maps codes to t("err.<code>")).
 import { formTexts } from "@/components/auth/formState";
 import type { TFunction } from "@/i18n/config";
 

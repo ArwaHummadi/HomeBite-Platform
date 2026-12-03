@@ -1,5 +1,5 @@
 // Server-only wrapper of the administrator's Server Actions: re-checks the admin session (every
-// action, ARCHITECTURE "Conventions"), runs the service call and converts a ServiceError into the
+// action), runs the service call and converts a ServiceError into the
 // FormState codes the forms display. Redirects thrown inside are passed through untouched.
 import { redirect, unstable_rethrow } from "next/navigation";
 import type { FormState } from "@/components/auth/formState";

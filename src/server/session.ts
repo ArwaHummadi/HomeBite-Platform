@@ -27,7 +27,7 @@ const DAY = 60 * 60 * 24;
 
 function secret(): string {
   const s = process.env.SESSION_SECRET;
-  if (!s || s.length < 32) throw new Error("SESSION_SECRET must be set (32+ characters). Run `npm run dev` once or `npx tsx scripts/ensure-env.ts`.");
+  if (!s || s.length < 32) throw new Error("SESSION_SECRET must be set (32+ characters). Run `npm run dev` once or `npx tsx scripts/create-env.ts`.");
   return s;
 }
 

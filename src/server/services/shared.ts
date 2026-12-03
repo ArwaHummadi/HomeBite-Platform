@@ -39,7 +39,7 @@ export function orderDayWhere(date: string): Prisma.OrderWhereInput {
 }
 
 /**
- * Orders the cook may see (ARCHITECTURE "Order life cycle" 2): cash orders at once, card orders
+ * Orders the cook may see: cash orders at once, card orders
  * once paid, package orders always (they carry no payment of their own, rule 21).
  */
 export function cookVisibleOrderWhere(): Prisma.OrderWhereInput {

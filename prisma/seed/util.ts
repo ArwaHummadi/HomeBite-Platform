@@ -76,9 +76,9 @@ export function nextWeekday(weekdays: number[], minDaysAhead: number): string {
 const ROOT = process.cwd();
 const copiedKeys = new Set<string>();
 
-/** Copies `seed-assets/<src>` to `data/uploads/<key>` and returns the storage key. */
+/** Copies `sample-images/<src>` to `data/uploads/<key>` and returns the storage key. */
 export function copyAsset(src: string, key: string): string {
-  const from = path.join(ROOT, "seed-assets", src);
+  const from = path.join(ROOT, "sample-images", src);
   const to = path.join(ROOT, "data", "uploads", key);
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.copyFileSync(from, to);

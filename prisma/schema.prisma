@@ -1,6 +1,5 @@
 // HomeBite data model (ERD v2). One Prisma model per ERD entity of Deliverable 2 (24 tables),
-// with the small additions decided for the implementation phase (see docs/ARCHITECTURE.md
-// section "Schema deltas"). Table and column names follow the ERD in snake_case.
+// with a few small additions needed by the code. Table and column names follow the ERD in snake_case.
 
 generator client {
   provider = "prisma-client-js"

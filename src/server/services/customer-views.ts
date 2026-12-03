@@ -1,5 +1,5 @@
-// Read-only queries of the customer pages that no service offers yet (ARCHITECTURE "Services":
-// the pages may add extra read-only views here; writes stay in the other services).
+// Read-only queries of the customer pages that no service offers yet
+// (the pages may add extra read-only views here; writes stay in the other services).
 import { fileUrl } from "@/server/providers/storage";
 import { riyadhDateString } from "@/lib/time";
 import { mealAvailableToday } from "./quotes";

@@ -58,7 +58,7 @@ export async function fileUrl(key: string | null | undefined, ttlSeconds = 900):
 /** Secret of the signed links. No default: the startup check requires 32+ characters. */
 function signingSecret(): string {
   const s = process.env.FILE_SIGNING_SECRET;
-  if (!s || s.length < 32) throw new Error("FILE_SIGNING_SECRET must be set (32+ characters). Run `npm run dev` once or `npx tsx scripts/ensure-env.ts`.");
+  if (!s || s.length < 32) throw new Error("FILE_SIGNING_SECRET must be set (32+ characters). Run `npm run dev` once or `npx tsx scripts/create-env.ts`.");
   return s;
 }
 

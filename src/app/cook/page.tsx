@@ -1,5 +1,5 @@
 // Cook dashboard: today's numbers, capacity, the new orders waiting for an answer, today's delivery
-// windows and the open-now quick toggle (D2 I.4, I.5; ARCHITECTURE cook routes).
+// windows and the open-now quick toggle (D2 I.4, I.5).
 import type { Metadata } from "next";
 import Link from "next/link";
 import ActionForm from "@/components/auth/ActionForm";

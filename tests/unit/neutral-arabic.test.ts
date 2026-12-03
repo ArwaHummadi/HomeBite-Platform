@@ -1,5 +1,5 @@
 // Style check for every Arabic text a user can read: no feminine or masculine address.
-// The rules and examples are in docs/ARABIC-STYLE.md. A failure names the key and the text.
+// A failure names the key and the text.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

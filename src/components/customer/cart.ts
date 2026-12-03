@@ -1,5 +1,5 @@
 "use client";
-// The customer's cart lives in the browser (ARCHITECTURE: localStorage key `hb_cart`) and is
+// The customer's cart lives in the browser (localStorage key `hb_cart`) and is
 // mirrored into a compact cookie of the same name so the server-rendered checkout can read it.
 // One cook per cart (D3 3-2); prices shown here are only a preview, the server re-quotes everything.
 import { useSyncExternalStore } from "react";

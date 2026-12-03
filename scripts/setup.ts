@@ -8,7 +8,7 @@ const run = (cmd: string) => {
   execSync(cmd, { stdio: "inherit", cwd: root, env: process.env });
 };
 
-run("npx tsx scripts/ensure-env.ts");
+run("npx tsx scripts/create-env.ts");
 
 const docker = spawnSync("docker", ["info"], { stdio: "ignore" });
 if (docker.status === 0) {

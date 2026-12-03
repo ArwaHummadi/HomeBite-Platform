@@ -1,8 +1,5 @@
-# HomeBite production image (Railway builds this file).
-# The same image runs the web process (default command) and the jobs worker
-# (second Railway service with the command `npx tsx src/worker/index.ts`).
-# APP_ENV is not baked in: set it as a service variable (test for the demo site).
-# The startup check in src/server/boot.ts refuses unsafe production settings (see .env.example).
+# Builds the HomeBite website for a server.
+# The same image can also run the worker with the command `npx tsx src/worker/index.ts`.
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json* ./
@@ -27,8 +24,8 @@ COPY --from=build /app/server.ts ./server.ts
 COPY --from=build /app/next.config.ts ./next.config.ts
 COPY --from=build /app/tsconfig.json ./tsconfig.json
 COPY --from=build /app/src ./src
-COPY --from=build /app/seed-assets ./seed-assets
-# `npm start` (web and worker in one service) runs scripts/ensure-env.ts first
+COPY --from=build /app/sample-images ./sample-images
+# `npm start` (web and worker in one service) runs scripts/create-env.ts first
 COPY --from=build /app/scripts ./scripts
 EXPOSE 3000
 CMD ["sh", "-c", "npx prisma migrate deploy && npx tsx server.ts"]

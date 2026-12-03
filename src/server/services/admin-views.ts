@@ -1,7 +1,7 @@
 // Read-only queries of the administrator pages that no other service offers (sidebar badges,
 // setting metadata, dashboard bars, select options). This file never writes: every write of the
 // administrator portal goes through accounts / orders / refunds / wallet / featured / cities /
-// settings (ARCHITECTURE "Services").
+// settings.
 import { prisma } from "@/server/db";
 import { SETTING_DEFS } from "@/domain/settings";
 import { displayName, NAME_SELECT } from "@/domain/names";

@@ -38,7 +38,7 @@ export const driverMessages = defineMessages({
   "drv.auth.backToLogin": { ar: "العودة لتسجيل الدخول", en: "Back to login" },
   "drv.auth.logoutTitle": { ar: "تسجيل الخروج", en: "Log out" },
   "drv.auth.logoutText": { ar: "يُرجى تأكيد تسجيل الخروج من بوابة السائقين.", en: "Please confirm logging out of the drivers portal." },
-  // service error codes met by the driver (ARCHITECTURE "Errors")
+  // service error codes met by the driver
   "err.offer_taken": { ar: "سبق أن قبله سائق آخر.", en: "Another driver accepted it first." },
   "err.bad_pin": { ar: "رمز التسليم غير صحيح. يُرجى طلب الرمز من العميل والمحاولة مرة أخرى.", en: "Wrong delivery PIN. Ask the customer for the code and try again." },
   "err.invalid_state": { ar: "تغيّرت حالة الطلب؛ يُرجى تحديث الصفحة.", en: "The order changed state; refresh the page." },
