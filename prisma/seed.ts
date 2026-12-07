@@ -1,5 +1,5 @@
 // HomeBite demo seed.
-// Empties every table, then loads the demo: twelve home kitchens in Jubail, Dammam and Khobar with
+// Empties every table, then loads the demo: twelve home kitchens (ten in Jubail Industrial City, two in Dammam) with
 // their customers and drivers, and about four months of finished history: delivered orders,
 // completed packages, payments, wallet entries, ratings, weekly bank transfers, featured ads and a
 // few chats. Nothing is left waiting: no pending, preparing or on-the-way orders, no open refunds
