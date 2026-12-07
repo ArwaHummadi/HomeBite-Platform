@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { appBaseUrl, appPort, checkEnvironment, mailMode, mailTransport, resolveAppEnv, secureCookies } from "@/server/env";
 import { isSeedAddress } from "@/server/providers/mail/seed-address";
-import { ADMIN, COOKS, CUSTOMERS, DRIVERS, PENDING_COOK } from "../../prisma/seed/data";
+import { ADMIN, COOKS, CUSTOMERS, DRIVERS } from "../../prisma/seed/data";
 
 const SECRET_A = "a".repeat(64);
 const SECRET_B = "b".repeat(64);
@@ -84,7 +84,7 @@ describe("addresses and cookies", () => {
   });
 
   it("knows the seeded demo addresses", () => {
-    const seeded = [ADMIN.email, PENDING_COOK.email, ...COOKS.map((c) => c.email), ...CUSTOMERS.map((c) => c.email), ...DRIVERS.map((d) => d.email)];
+    const seeded = [ADMIN.email, ...COOKS.map((c) => c.email), ...CUSTOMERS.map((c) => c.email), ...DRIVERS.map((d) => d.email)];
     for (const address of seeded) expect(isSeedAddress(address)).toBe(true);
     expect(isSeedAddress(" Ahmed.Alqahtani@Mail.com ")).toBe(true);
     expect(isSeedAddress("someone@gmail.com")).toBe(false);

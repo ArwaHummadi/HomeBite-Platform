@@ -1,5 +1,7 @@
-// Deterministic demo data for the seed. Names, kitchens, meals, prices and comments follow the
-// Deliverable 3 screens (interface/src/parts/*.html); coordinates are inside Jubail.
+// Demo data for the seed. The twelve kitchens use the names, logos, descriptions and dishes of
+// home kitchens that sell on TikTok and Instagram. Owners, e-mails, phone numbers, addresses,
+// working hours, prices and the whole order history are made up. Every address was checked on
+// the map: it is on land, inside the named district.
 
 export const CITIES: [string, string][] = [
   ["الجبيل", "Jubail"],
@@ -24,9 +26,16 @@ export const CITIES: [string, string][] = [
   ["ينبع", "Yanbu"],
 ];
 
+/** The three cities of the demo, with their row number in CITIES (city ids start at 1). */
+export type CityKey = "jubail" | "dammam" | "khobar";
+export const CITY_ID: Record<CityKey, number> = { jubail: 1, dammam: 2, khobar: 3 };
+
 export const ADMIN = { firstName: "نواف", lastName: "السعيد", email: "nawaf.alsaeed@homebite.sa", phone: "+966552148830" };
 
 export const PASSWORD = "HomeBite123";
+
+/** Placeholder picture used for permits and driver documents. */
+export const SAMPLE_DOCUMENT = "documents/sample-document.jpg";
 
 // ---------------------------------------------------------------- kitchens
 
@@ -41,7 +50,6 @@ export interface MealSeed {
   allergens: string | null;
   /** restrict to weekdays (0 = Sunday); omitted = every day */
   weekdays?: number[];
-  unavailableToday?: boolean;
 }
 
 export interface PackageSeed {
@@ -61,259 +69,274 @@ export interface CookSeed {
   lastName: string;
   email: string;
   phone: string;
+  city: CityKey;
   district: string;
   lat: number;
   lng: number;
   bio: string;
   dailyCapacity: number;
   autoAccept: boolean;
-  isOpenNow: boolean;
   packageChangeHours: number | null;
   /** weekdays without working hours */
   closedWeekdays: number[];
   open: string;
   close: string;
+  /** days since the administrator approved the kitchen */
+  joined: number;
+  /** how often the kitchen gets orders compared with the others */
+  weight: number;
+  /** average stars the kitchen tends to get */
+  quality: number;
+  /** share of orders placed ahead for a delivery window */
+  scheduledShare: number;
+  /** comments customers leave on this kitchen */
+  reviews: string[];
   meals: MealSeed[];
   packages: PackageSeed[];
 }
 
 export const COOKS: CookSeed[] = [
+  // ---- Jubail
   {
-    slug: "mazaq-khatoon",
-    kitchenName: "مذاق خاتون",
-    firstName: "خاتون", lastName: "العبدالله",
-    email: "khatoon.kitchen@mail.com",
-    phone: "+966501112233",
-    district: "حي الدفي",
-    lat: 27.021,
-    lng: 49.629,
-    bio: "أكلات بيتية: كبسة ومشويات وسلطات. نطبخ يومياً بمكونات طازجة ونراعي ملاحظات العملاء.",
-    dailyCapacity: 20,
-    autoAccept: true,
-    isOpenNow: true,
-    packageChangeHours: null,
-    closedWeekdays: [5],
-    open: "10:00",
-    close: "22:00",
+    slug: "homey-loaf",
+    kitchenName: "Homey Loaf",
+    firstName: "هيا", lastName: "العمران",
+    email: "homey.loaf@mail.com",
+    phone: "+966501240011",
+    city: "jubail", district: "حي الفناتير", lat: 27.14429, lng: 49.54891,
+    bio: "خبز ساوردو ومخبوزات بالخميرة الطبيعية، تُخبز بالطلب المسبق، مع خميرة طبيعية نشطة للخبز في البيت.",
+    dailyCapacity: 15, autoAccept: true, packageChangeHours: null, closedWeekdays: [5], open: "08:00", close: "20:00",
+    joined: 118, weight: 5, quality: 4.7, scheduledShare: 0.65,
+    reviews: ["الساوردو طري من الداخل وقشرته مقرمشة.", "خبز صحي وطعمه ممتاز.", "الفوكاشيا لذيذة جداً."],
     meals: [
-      { name: "كبسة دجاج", description: "رز، نصف دجاجة، لوز", category: "rice_dishes", price: 28, photo: "kabsa", prep: 45, allergens: "tree_nuts" },
-      { name: "مندي لحم", description: "لحم غنم، رز مندي", category: "rice_dishes", price: 55, photo: "mandi", prep: 60, allergens: null, weekdays: [0, 4] },
-      { name: "دجاج مشوي", description: "نصف دجاجة، ليمون، ثوم", category: "chicken", price: 32, photo: "grilled", prep: 40, allergens: null },
-      { name: "فتوش", description: "خضار، خبز محمّص، دبس رمان", category: "salads", price: 18, photo: "fattoush", prep: null, allergens: "gluten" },
-      { name: "سمبوسة (6 حبات)", description: "لحم مفروم وبصل وبهارات", category: "appetizers", price: 12, photo: "sambousa", prep: 25, allergens: "gluten" },
-      { name: "جريش باللبن", description: "جريش قمح، دجاج، لبن", category: "traditional", price: 22, photo: "jareesh", prep: 50, allergens: "gluten,dairy" },
-      { name: "لقيمات", description: "لقيمات مقرمشة بالدبس", category: "arabic_sweets", price: 15, photo: "luqaimat", prep: null, allergens: "gluten", unavailableToday: true },
+      { name: "ساوردو بالبذور", description: "رغيف ساوردو بالخميرة الطبيعية مع بذور الكتان والسمسم ودوار الشمس", category: "bakery", price: 30, photo: "sourdough-seeded", prep: 40, allergens: "gluten,sesame" },
+      { name: "فوكاشيا بالزيتون", description: "فوكاشيا بزيت الزيتون والزيتون وإكليل الجبل", category: "bakery", price: 25, photo: "focaccia", prep: 40, allergens: "gluten" },
+      { name: "خميرة طبيعية نشطة", description: "خميرة ساوردو نشطة في برطمان، جاهزة للخبز في البيت", category: "bakery", price: 15, photo: "sourdough-starter", prep: null, allergens: "gluten" },
     ],
     packages: [
-      { name: "باقة الغداء", description: "وجبات غداء من المنيو، تُحجز أيامها من التقويم.", mealsCount: 10, price: 240, validityDays: 30, meals: [["كبسة دجاج", null], ["مندي لحم", null], ["دجاج مشوي", null], ["جريش باللبن", null]] },
-      { name: "باقة العشاء", description: "وجبات عشاء خفيفة من المنيو.", mealsCount: 8, price: 220, validityDays: 30, meals: [["دجاج مشوي", null], ["فتوش", null], ["سمبوسة (6 حبات)", null]] },
+      { name: "اشتراك الخبز الأسبوعي", description: "أربعة أرغفة تُحجز أيامها من التقويم.", mealsCount: 4, price: 100, validityDays: 30, meals: [["ساوردو بالبذور", null], ["فوكاشيا بالزيتون", null]] },
     ],
   },
   {
-    slug: "kabsat-albayt",
-    kitchenName: "كبسة البيت",
-    firstName: "هند", lastName: "الشمري",
-    email: "kabsat.albayt@mail.com",
-    phone: "+966502223344",
-    district: "حي الفناتير",
-    lat: 27.052,
-    lng: 49.587,
-    bio: "مندي وكبسة وسليق على الطريقة البيتية، مع سلطات وحلا.",
-    dailyCapacity: 25,
-    autoAccept: true,
-    isOpenNow: true,
-    packageChangeHours: 6,
-    closedWeekdays: [],
-    open: "11:00",
-    close: "23:00",
+    slug: "aziz-food",
+    kitchenName: "Aziz Food",
+    firstName: "عبدالعزيز", lastName: "السهلي",
+    email: "aziz.food@mail.com",
+    phone: "+966501240022",
+    city: "jubail", district: "حي الدفي", lat: 27.12251, lng: 49.53688,
+    bio: "كبسة حمراء وكبسة بيضاء ومضغوط على الطريقة البيتية، وصواني بأي مقاس عند الطلب. الطلبات مسبقة، ولا يوجد تسليم فوري.",
+    dailyCapacity: 20, autoAccept: false, packageChangeHours: 12, closedWeekdays: [], open: "11:00", close: "22:00",
+    joined: 115, weight: 7, quality: 4.6, scheduledShare: 0.95,
+    reviews: ["الكبسة الحمراء من ألذ ما جربت.", "المضغوط ممتاز واللحم طري.", "الكبسة البيضاء طعمها رائع."],
     meals: [
-      { name: "كبسة دجاج", description: "رز بسمتي، دجاج، بهارات الكبسة", category: "rice_dishes", price: 35, photo: "kabsa", prep: 45, allergens: null },
-      { name: "كبسة لحم", description: "رز بسمتي ولحم غنم", category: "rice_dishes", price: 42, photo: "kabsa", prep: 60, allergens: null },
-      { name: "مندي دجاج", description: "دجاج مندي بالرز", category: "rice_dishes", price: 35, photo: "mandi", prep: 50, allergens: null },
-      { name: "سليق", description: "رز بالحليب، دجاج", category: "traditional", price: 35, photo: "saleeg", prep: 45, allergens: "dairy" },
-      { name: "جريش", description: "جريش بالدجاج والطماطم", category: "traditional", price: 25, photo: "jareesh", prep: null, allergens: "gluten" },
-      { name: "فتوش", description: "خضار، خبز محمّص، دبس رمان", category: "salads", price: 18, photo: "fattoush", prep: null, allergens: "gluten" },
-      { name: "كنافة", description: "كنافة بالقشطة", category: "arabic_sweets", price: 18, photo: "kunafa", prep: null, allergens: "gluten,dairy" },
+      { name: "كبسة عزيز الحمراء", description: "كبسة دجاج بالطماطم والبهارات", category: "rice_dishes", price: 35, photo: "kabsa", prep: 60, allergens: null },
+      { name: "الكبسة البيضاء", description: "كبسة دجاج بالمرق الأبيض والهيل", category: "rice_dishes", price: 35, photo: "kabsa-white", prep: 60, allergens: null },
+      { name: "مضغوط لحم", description: "لحم غنم مع رز مضغوط بالبهارات", category: "rice_dishes", price: 60, photo: "mandi", prep: 90, allergens: null },
     ],
     packages: [
-      { name: "باقة الأسبوع", description: "خمس وجبات تُختار على مدى الأسبوع.", mealsCount: 5, price: 180, validityDays: 30, meals: [["كبسة لحم", 2], ["جريش", 3]] },
+      { name: "باقة الغداء الأسبوعية", description: "خمس وجبات غداء تُحجز أيامها من التقويم.", mealsCount: 5, price: 160, validityDays: 30, meals: [["كبسة عزيز الحمراء", null], ["الكبسة البيضاء", null]] },
     ],
   },
   {
-    slug: "zawq-hanan",
-    kitchenName: "ذوق حنان",
-    firstName: "حنان", lastName: "المالكي",
-    email: "zawq.hanan@mail.com",
-    phone: "+966503334455",
-    district: "حي جلمودة",
-    lat: 27.004,
-    lng: 49.665,
-    bio: "سليق ومعصوب ومشاوي على الفحم. نفتح مساءً فقط.",
-    dailyCapacity: 12,
-    autoAccept: false,
-    isOpenNow: false,
-    packageChangeHours: null,
-    closedWeekdays: [],
-    open: "17:00",
-    close: "23:00",
+    slug: "um-abdulaziz",
+    kitchenName: "مطبخ أم عبدالعزيز",
+    firstName: "حصة", lastName: "القحطاني",
+    email: "um.abdulaziz@mail.com",
+    phone: "+966501240033",
+    city: "jubail", district: "حي الدانة", lat: 27.00799, lng: 49.65082,
+    bio: "أكلات شعبية وتراثية وكبسات، وأطباق من المنطقة الجنوبية، مع بوفيهات للمناسبات والشركات.",
+    dailyCapacity: 25, autoAccept: true, packageChangeHours: null, closedWeekdays: [], open: "10:00", close: "22:00",
+    joined: 110, weight: 8, quality: 4.5, scheduledShare: 0.4,
+    reviews: ["كبسة الحمام فاخرة.", "الحنيذ طري ومتبل بشكل ممتاز.", "طعم شعبي أصيل."],
     meals: [
-      { name: "سليق", description: "رز بالحليب، دجاج", category: "traditional", price: 35, photo: "saleeg", prep: 45, allergens: "dairy" },
-      { name: "مشاوي", description: "مشاوي مشكلة على الفحم مع خبز", category: "meat", price: 65, photo: "grilled", prep: 40, allergens: "gluten" },
-      { name: "معصوب", description: "معصوب بالموز والعسل", category: "arabic_sweets", price: 25, photo: "masoub", prep: null, allergens: "gluten,dairy" },
-      { name: "كنافة", description: "كنافة ناعمة بالجبن", category: "arabic_sweets", price: 20, photo: "kunafa", prep: null, allergens: "gluten,dairy" },
-      { name: "سمبوسة", description: "سمبوسة جبن (8 حبات)", category: "appetizers", price: 12, photo: "sambousa", prep: 20, allergens: "gluten,dairy" },
+      { name: "كبسة حمام فرنسي", description: "حمام محشي على رز الكبسة", category: "rice_dishes", price: 75, photo: "kabsa-pigeon", prep: 90, allergens: null },
+      { name: "حنيذ لحم", description: "لحم غنم حنيذ على الطريقة الجنوبية مع الرز", category: "meat", price: 70, photo: "haneeth", prep: 120, allergens: null },
+      { name: "عريكة", description: "عريكة جنوبية بالسمن والعسل والتمر", category: "traditional", price: 30, photo: "masoub", prep: 30, allergens: "gluten,dairy" },
     ],
     packages: [],
   },
   {
-    slug: "areekat-aldeera",
-    kitchenName: "عريكة الديرة",
-    firstName: "سارة", lastName: "العنزي",
-    email: "areekat.aldeera@mail.com",
-    phone: "+966504445566",
-    district: "حي الحويلات",
-    lat: 27.035,
-    lng: 49.645,
-    bio: "فطور شعبي: عريكة ومعصوب وجريش، وكبسة على الغداء.",
-    dailyCapacity: 15,
-    autoAccept: false,
-    isOpenNow: true,
-    packageChangeHours: null,
-    closedWeekdays: [],
-    open: "07:00",
-    close: "21:00",
+    slug: "chef-alostora",
+    kitchenName: "مطبخ الأسطورة",
+    firstName: "فاطمة", lastName: "الزهراني",
+    email: "chef.alostora@mail.com",
+    phone: "+966501240044",
+    city: "jubail", district: "حي طيبة", lat: 26.98584, lng: 49.65967,
+    bio: "خبرة 28 عاماً في الطبخ: أكلات شعبية وورق عنب وأكلات نفاس وبوفيهات.",
+    dailyCapacity: 18, autoAccept: false, packageChangeHours: null, closedWeekdays: [], open: "09:00", close: "22:00",
+    joined: 108, weight: 5, quality: 4.4, scheduledShare: 0.3,
+    reviews: ["ورق العنب ممتاز ومتوازن الحموضة.", "الجريش مثل جريش البيت.", "اللقيمات مقرمشة."],
     meals: [
-      { name: "معصوب", description: "معصوب بالقشطة والعسل", category: "breakfast", price: 22, photo: "masoub", prep: null, allergens: "gluten,dairy" },
-      { name: "جريش", description: "جريش بالدجاج", category: "traditional", price: 25, photo: "jareesh", prep: 50, allergens: "gluten" },
-      { name: "كبسة دجاج", description: "كبسة دجاج بالخلطة", category: "rice_dishes", price: 30, photo: "kabsa", prep: 45, allergens: null },
-      { name: "لقيمات", description: "لقيمات بالقطر", category: "arabic_sweets", price: 14, photo: "luqaimat", prep: null, allergens: "gluten" },
-      { name: "كنافة", description: "كنافة بالقشطة", category: "arabic_sweets", price: 18, photo: "kunafa", prep: null, allergens: "gluten,dairy" },
+      { name: "ورق عنب", description: "ورق عنب محشي بالرز ودبس الرمان", category: "appetizers", price: 35, photo: "grape-leaves", prep: 60, allergens: null },
+      { name: "جريش", description: "جريش قمح بالدجاج واللبن", category: "traditional", price: 25, photo: "jareesh", prep: 50, allergens: "gluten,dairy" },
+      { name: "شوربة عدس", description: "شوربة عدس بالكمون والليمون", category: "soups", price: 15, photo: "lentil-soup", prep: 30, allergens: null },
+      { name: "لقيمات", description: "لقيمات مقرمشة بالدبس والسمسم", category: "arabic_sweets", price: 15, photo: "luqaimat", prep: 25, allergens: "gluten,sesame" },
+    ],
+    packages: [
+      { name: "باقة النفاس", description: "وجبات يومية خفيفة ومغذية لفترة النفاس.", mealsCount: 10, price: 230, validityDays: 30, meals: [["جريش", null], ["شوربة عدس", null]] },
+    ],
+  },
+  // ---- Dammam
+  {
+    slug: "wd-cooking",
+    kitchenName: "WD Cooking",
+    firstName: "وعد", lastName: "الدوسري",
+    email: "wd.cooking@mail.com",
+    phone: "+966501240055",
+    city: "dammam", district: "حي المنار", lat: 26.38225, lng: 50.04525,
+    bio: "طبخ منزلي وبوفيهات، ومفرزنات جاهزة للخبز والقلي في البيت.",
+    dailyCapacity: 30, autoAccept: true, packageChangeHours: null, closedWeekdays: [], open: "10:00", close: "23:00",
+    joined: 120, weight: 10, quality: 4.6, scheduledShare: 0.25,
+    reviews: ["الفطائر خبزتها في البيت وطلعت ممتازة.", "الكبة مقرمشة وحشوتها كثيرة.", "تغليف مرتب ومناسب للفريزر."],
+    meals: [
+      { name: "فطائر لحم (12 حبة)", description: "فطائر باللحم المفروم والبصل، مفرزنة وجاهزة للخبز", category: "pastries", price: 40, photo: "fatayer", prep: null, allergens: "gluten" },
+      { name: "كبة مقلية (12 حبة)", description: "كبة برغل محشوة باللحم والصنوبر", category: "appetizers", price: 45, photo: "kibbeh", prep: 40, allergens: "gluten,tree_nuts" },
+      { name: "مسخن دجاج", description: "خبز طابون بالدجاج والبصل والسماق", category: "traditional", price: 55, photo: "musakhan", prep: 50, allergens: "gluten" },
+      { name: "كنافة", description: "كنافة نابلسية بالجبن والقطر", category: "arabic_sweets", price: 30, photo: "kunafa", prep: 30, allergens: "gluten,dairy" },
     ],
     packages: [],
   },
   {
-    slug: "hijaziyat-alomda",
-    kitchenName: "حجازيات العمدة",
-    firstName: "منى", lastName: "الحربي",
-    email: "hijaziyat.alomda@mail.com",
-    phone: "+966505556677",
-    district: "حي الدانة",
-    lat: 27.011,
-    lng: 49.605,
-    bio: "سليق ومطبق ومعصوب حجازي أصيل، ومندي على الطلب.",
-    dailyCapacity: 18,
-    autoAccept: false,
-    isOpenNow: true,
-    packageChangeHours: null,
-    closedWeekdays: [],
-    open: "10:00",
-    close: "22:00",
+    slug: "almatbakh-alhasawi",
+    kitchenName: "المطبخ الحساوي",
+    firstName: "أمل", lastName: "البوعلي",
+    email: "almatbakh.alhasawi@mail.com",
+    phone: "+966501240066",
+    city: "dammam", district: "حي الفيصلية", lat: 26.3951, lng: 50.05271,
+    bio: "أكلات حساوية بيتية تُطبخ كل يوم، للدمام والخبر والظهران.",
+    dailyCapacity: 25, autoAccept: true, packageChangeHours: null, closedWeekdays: [], open: "07:00", close: "21:00",
+    joined: 112, weight: 9, quality: 4.7, scheduledShare: 0.3,
+    reviews: ["الرز الحساوي طعمه أصيل.", "الهريس ممتاز.", "السمبوسة مقرمشة."],
     meals: [
-      { name: "سليق", description: "سليق طائفي بالدجاج", category: "traditional", price: 38, photo: "saleeg", prep: 45, allergens: "dairy" },
-      { name: "معصوب", description: "معصوب حجازي بالموز", category: "arabic_sweets", price: 25, photo: "masoub", prep: null, allergens: "gluten,dairy" },
-      { name: "مندي لحم", description: "مندي لحم غنم", category: "rice_dishes", price: 65, photo: "mandi", prep: 60, allergens: null },
-      { name: "كبسة دجاج", description: "كبسة دجاج حجازية", category: "rice_dishes", price: 30, photo: "kabsa", prep: 45, allergens: null },
-      { name: "سمبوسة", description: "سمبوسة لحم (6 حبات)", category: "appetizers", price: 15, photo: "sambousa", prep: 25, allergens: "gluten" },
+      { name: "رز حساوي باللحم", description: "رز أحمر حساوي مع لحم غنم", category: "rice_dishes", price: 45, photo: "hasawi-rice", prep: 75, allergens: null },
+      { name: "هريس", description: "قمح مطبوخ باللحم والسمن", category: "traditional", price: 30, photo: "harees", prep: 90, allergens: "gluten,dairy", weekdays: [3, 4, 5] },
+      { name: "سمبوسة (10 حبات)", description: "سمبوسة باللحم المفروم والبصل", category: "appetizers", price: 20, photo: "sambousa", prep: 25, allergens: "gluten" },
     ],
     packages: [
-      { name: "باقة الشهر", description: "اثنتا عشرة وجبة خلال شهرين.", mealsCount: 12, price: 400, validityDays: 60, meals: [["سليق", null], ["كبسة دجاج", null], ["مندي لحم", null]] },
+      { name: "باقة الغداء", description: "ثماني وجبات غداء تُحجز أيامها من التقويم.", mealsCount: 8, price: 330, validityDays: 30, meals: [["رز حساوي باللحم", null], ["هريس", null]] },
     ],
   },
   {
-    slug: "kabsa-hasawiya",
-    kitchenName: "كبسة حساوية",
-    firstName: "فاطمة", lastName: "الملا",
-    email: "kabsa.hasawiya@mail.com",
-    phone: "+966506667788",
-    district: "حي اللؤلؤ",
-    lat: 27.043,
-    lng: 49.615,
-    bio: "كبسة حساوية ومضغوط ومندي بنكهة الأحساء.",
-    dailyCapacity: 16,
-    autoAccept: false,
-    isOpenNow: true,
-    packageChangeHours: null,
-    closedWeekdays: [],
-    open: "11:00",
-    close: "22:00",
+    slug: "salti-and-more",
+    kitchenName: "Saltiandmore",
+    firstName: "نجلاء", lastName: "الحربي",
+    email: "saltiandmore@mail.com",
+    phone: "+966501240077",
+    city: "dammam", district: "حي الجلوية", lat: 26.43431, lng: 50.0737,
+    bio: "أطباق كورية: كوب سوشي وروبيان ديناميت وكورن دوق. يُفضّل طلب السوشي قبل يوم أو يومين حسب الكمية.",
+    dailyCapacity: 15, autoAccept: true, packageChangeHours: null, closedWeekdays: [0], open: "13:00", close: "23:00",
+    joined: 105, weight: 4, quality: 4.6, scheduledShare: 0.6,
+    reviews: ["الروبيان ديناميت لذيذ جداً.", "السوشي طازج ومرتب.", "الكورن دوق ممتاز."],
     meals: [
-      { name: "الكبسة الحساوية", description: "رز حساوي، لحم، مكسرات وزبيب", category: "rice_dishes", price: 42, photo: "kabsa", prep: 55, allergens: "tree_nuts" },
-      { name: "مندي لحم", description: "مندي لحم على الطريقة الحساوية", category: "rice_dishes", price: 60, photo: "mandi", prep: 60, allergens: null },
-      { name: "مشاوي مشكلة", description: "كباب وشيش طاووق وريش", category: "meat", price: 65, photo: "grilled", prep: 40, allergens: null },
-      { name: "فتوش", description: "فتوش بالخبز المحمّص", category: "salads", price: 15, photo: "fattoush", prep: null, allergens: "gluten" },
-      { name: "جريش", description: "جريش حساوي باللحم", category: "traditional", price: 22, photo: "jareesh", prep: 50, allergens: "gluten" },
+      { name: "روبيان ديناميت", description: "روبيان مقرمش بصلصة الديناميت", category: "seafood", price: 38, photo: "dynamite-shrimp", prep: 25, allergens: "shellfish,eggs" },
+      { name: "سوشي روبيان", description: "قطع سوشي بالروبيان", category: "seafood", price: 35, photo: "sushi-shrimp", prep: 40, allergens: "shellfish,sesame,soy" },
+      { name: "سوشي دجاج", description: "رولات سوشي بالدجاج المقرمش", category: "chicken", price: 30, photo: "sushi-chicken", prep: 40, allergens: "sesame,soy" },
+      { name: "كورن دوق كوري", description: "نقانق وجبن بعجينة مقرمشة", category: "appetizers", price: 18, photo: "corn-dog", prep: 20, allergens: "gluten,dairy,eggs" },
+    ],
+    packages: [],
+  },
+  {
+    slug: "pecan-bno",
+    kitchenName: "Pecan bno",
+    firstName: "بشاير", lastName: "العنزي",
+    email: "pecan.bno@mail.com",
+    phone: "+966501240088",
+    city: "dammam", district: "حي الروضة", lat: 26.406, lng: 50.07627,
+    bio: "حلويات وموالح بيتية: سينابون بالبيكان وترايفل وبراونيز ومعجنات.",
+    dailyCapacity: 15, autoAccept: true, packageChangeHours: null, closedWeekdays: [5], open: "10:00", close: "22:00",
+    joined: 96, weight: 6, quality: 4.8, scheduledShare: 0.35,
+    reviews: ["السينابون طري والصوص غني.", "الترايفل لذيذ وغير ثقيل.", "المعجنات مقرمشة ولذيذة."],
+    meals: [
+      { name: "سينابون بيكان (6 حبات)", description: "لفائف القرفة بصلصة الكراميل والبيكان", category: "cakes", price: 45, photo: "cinnabon-pecan", prep: 50, allergens: "gluten,dairy,eggs,tree_nuts" },
+      { name: "ترايفل", description: "طبقات كيك وكاسترد وفواكه", category: "cakes", price: 25, photo: "trifle", prep: null, allergens: "gluten,dairy,eggs" },
+      { name: "براونيز بالبيكان", description: "براونيز بالشوكولاتة الداكنة والبيكان", category: "cakes", price: 30, photo: "brownies", prep: null, allergens: "gluten,dairy,eggs,tree_nuts" },
+      { name: "معجنات دجاج بالكاري (10 حبات)", description: "عجينة مقرمشة محشوة بالدجاج والكاري", category: "pastries", price: 35, photo: "chicken-pastry", prep: 35, allergens: "gluten,dairy" },
+    ],
+    packages: [],
+  },
+  // ---- Khobar
+  {
+    slug: "callab",
+    kitchenName: "Callab",
+    firstName: "لينا", lastName: "الفهد",
+    email: "callab@mail.com",
+    phone: "+966501240099",
+    city: "khobar", district: "حي العليا", lat: 26.30193, lng: 50.17193,
+    bio: "وجبات صحية تُطبخ يومياً بسعرات وبروتين محسوبة، مع اشتراك أسبوعي واشتراك شهري.",
+    dailyCapacity: 30, autoAccept: true, packageChangeHours: 12, closedWeekdays: [5], open: "09:00", close: "21:00",
+    joined: 100, weight: 4, quality: 4.6, scheduledShare: 0.5,
+    reviews: ["وجبة صحية وطعمها يستاهل.", "السالمون بالعسل ممتاز.", "الكميات موزونة والسعرات واضحة."],
+    meals: [
+      { name: "دجاج تكا مع رز", description: "صدر دجاج تكا مع رز بسمتي", category: "healthy", price: 25, photo: "chicken-tikka", prep: 30, allergens: "dairy" },
+      { name: "روبيان بالليمون", description: "روبيان بالثوم والليمون مع خضار", category: "healthy", price: 32, photo: "lemon-shrimp", prep: 25, allergens: "shellfish" },
+      { name: "سالمون بالعسل", description: "سالمون مشوي بصلصة العسل مع خضار", category: "healthy", price: 39, photo: "honey-salmon", prep: 30, allergens: "fish" },
+      { name: "منغوليان بيف", description: "شرائح لحم بصلصة منغوليان مع رز", category: "healthy", price: 30, photo: "mongolian-beef", prep: 30, allergens: "soy,sesame" },
+      { name: "فيتوتشيني دجاج", description: "فيتوتشيني بصدر الدجاج وصلصة خفيفة", category: "healthy", price: 28, photo: "fettuccine-chicken", prep: 25, allergens: "gluten,dairy" },
     ],
     packages: [
-      { name: "باقة الكبسة", description: "ست وجبات كبسة ومندي خلال الشهر.", mealsCount: 6, price: 230, validityDays: 30, meals: [["الكبسة الحساوية", null], ["مندي لحم", null]] },
+      { name: "الاشتراك الأسبوعي", description: "خمس وجبات صحية تُحجز أيامها من التقويم.", mealsCount: 5, price: 125, validityDays: 10, meals: [["دجاج تكا مع رز", null], ["روبيان بالليمون", null], ["سالمون بالعسل", null], ["منغوليان بيف", null], ["فيتوتشيني دجاج", null]] },
+      { name: "الاشتراك الشهري", description: "عشرون وجبة صحية خلال الشهر.", mealsCount: 20, price: 420, validityDays: 35, meals: [["دجاج تكا مع رز", null], ["روبيان بالليمون", null], ["سالمون بالعسل", null], ["منغوليان بيف", null], ["فيتوتشيني دجاج", null]] },
     ],
   },
   {
-    slug: "masoub-aseel",
-    kitchenName: "معصوب أصيل",
-    firstName: "أمل", lastName: "الزهراني",
-    email: "masoub.aseel@mail.com",
-    phone: "+966507778899",
-    district: "حي الشاطئ",
-    lat: 27.058,
-    lng: 49.602,
-    bio: "معصوب وحلويات شرقية طازجة كل صباح.",
-    dailyCapacity: 10,
-    autoAccept: true,
-    isOpenNow: true,
-    packageChangeHours: null,
-    closedWeekdays: [],
-    open: "06:00",
-    close: "12:00",
+    slug: "sara-kitchen",
+    kitchenName: "مطبخ سارة",
+    firstName: "سارة", lastName: "المطيري",
+    email: "sara.kitchen@mail.com",
+    phone: "+966501240100",
+    city: "khobar", district: "حي الثقبة", lat: 26.2706, lng: 50.19133,
+    bio: "تجهيز ألذ الأطباق البيتية والبوفيهات.",
+    dailyCapacity: 20, autoAccept: true, packageChangeHours: null, closedWeekdays: [], open: "11:00", close: "22:00",
+    joined: 92, weight: 5, quality: 4.5, scheduledShare: 0.3,
+    reviews: ["الملفوف لذيذ ومتبل.", "الفتة ممتازة.", "أكل بيتي نظيف."],
     meals: [
-      { name: "معصوب", description: "معصوب بالقشطة والعسل والموز", category: "breakfast", price: 25, photo: "masoub", prep: null, allergens: "gluten,dairy" },
-      { name: "كنافة", description: "كنافة نابلسية بالجبن", category: "arabic_sweets", price: 22, photo: "kunafa", prep: null, allergens: "gluten,dairy" },
-      { name: "لقيمات", description: "لقيمات بالعسل", category: "arabic_sweets", price: 15, photo: "luqaimat", prep: null, allergens: "gluten" },
-      { name: "سمبوسة", description: "سمبوسة جبن وزعتر (8 حبات)", category: "pastries", price: 12, photo: "sambousa", prep: 20, allergens: "gluten,dairy" },
+      { name: "ملفوف محشي", description: "ورق ملفوف محشي بالرز واللحم", category: "traditional", price: 40, photo: "malfouf", prep: 60, allergens: null },
+      { name: "فتة حمص", description: "حمص بالطحينة على خبز محمّص مع صنوبر", category: "appetizers", price: 25, photo: "fatteh", prep: 20, allergens: "gluten,sesame,tree_nuts,dairy" },
+      { name: "فتوش", description: "خضار وخبز محمّص ودبس رمان", category: "salads", price: 18, photo: "fattoush", prep: null, allergens: "gluten" },
+      { name: "سليق", description: "رز بالحليب مع دجاج", category: "rice_dishes", price: 38, photo: "saleeg", prep: 50, allergens: "dairy" },
     ],
     packages: [
-      { name: "باقة الفطور", description: "ثماني وجبات فطور خلال الشهر.", mealsCount: 8, price: 160, validityDays: 30, meals: [["معصوب", null], ["سمبوسة", null]] },
+      { name: "باقة الغداء", description: "ست وجبات غداء تُحجز أيامها من التقويم.", mealsCount: 6, price: 210, validityDays: 30, meals: [["ملفوف محشي", null], ["سليق", null]] },
     ],
   },
   {
-    slug: "qutoof-wa-hala",
-    kitchenName: "قطوف وهلا",
-    firstName: "هلا", lastName: "القحطاني",
-    email: "qutoof.wahala@mail.com",
-    phone: "+966508889900",
-    district: "حي الهدى",
-    lat: 27.027,
-    lng: 49.655,
-    bio: "لقيمات وحلا وسلطات ومقبلات للعزايم.",
-    dailyCapacity: 14,
-    autoAccept: false,
-    isOpenNow: true,
-    packageChangeHours: null,
-    closedWeekdays: [],
-    open: "12:00",
-    close: "23:00",
+    slug: "melt-pizza",
+    kitchenName: "Melt",
+    firstName: "نوف", lastName: "الخالدي",
+    email: "melt.pizza@mail.com",
+    phone: "+966501240111",
+    city: "khobar", district: "حي العقربية", lat: 26.29231, lng: 50.19379,
+    bio: "بيتزا طازجة من الفرن بعجينة بيتية.",
+    dailyCapacity: 20, autoAccept: true, packageChangeHours: null, closedWeekdays: [], open: "16:00", close: "23:30",
+    joined: 75, weight: 3, quality: 4.5, scheduledShare: 0.15,
+    reviews: ["العجينة خفيفة والجبن كثير.", "البيتزا وصلت ساخنة.", "بيتزا الخضار ممتازة."],
     meals: [
-      { name: "لقيمات", description: "لقيمات مقرمشة بالدبس والسمسم", category: "arabic_sweets", price: 15, photo: "luqaimat", prep: null, allergens: "gluten,sesame" },
-      { name: "كنافة نابلسية", description: "كنافة نابلسية بالجبن والفستق", category: "arabic_sweets", price: 22, photo: "kunafa", prep: null, allergens: "gluten,dairy,tree_nuts" },
-      { name: "معصوب", description: "معصوب بالقشطة", category: "arabic_sweets", price: 25, photo: "masoub", prep: null, allergens: "gluten,dairy" },
-      { name: "فتوش", description: "فتوش بالرمان", category: "salads", price: 15, photo: "fattoush", prep: null, allergens: "gluten" },
-      { name: "سمبوسة", description: "سمبوسة خضار (8 حبات)", category: "appetizers", price: 12, photo: "sambousa", prep: 20, allergens: "gluten" },
+      { name: "بيتزا مارغريتا", description: "صلصة طماطم وموزاريلا وريحان", category: "pasta", price: 35, photo: "pizza-margherita", prep: 25, allergens: "gluten,dairy" },
+      { name: "بيتزا خضار", description: "فلفل وطماطم وزيتون وموزاريلا", category: "pasta", price: 38, photo: "pizza-vegetable", prep: 25, allergens: "gluten,dairy" },
+      { name: "بيتزا دجاج باربكيو", description: "دجاج بصلصة الباربكيو وبصل وموزاريلا", category: "pasta", price: 45, photo: "pizza-chicken", prep: 25, allergens: "gluten,dairy" },
+    ],
+    packages: [],
+  },
+  {
+    slug: "pasta-koshary",
+    kitchenName: "Pasta & Koshary",
+    firstName: "منى", lastName: "عبدالحميد",
+    email: "pasta.koshary@mail.com",
+    phone: "+966501240122",
+    city: "khobar", district: "حي اليرموك", lat: 26.31397, lng: 50.22106,
+    bio: "كشري مصري ومعكرونة بالبشاميل وأطباق مصرية بيتية، مع حلويات مثل أم علي.",
+    dailyCapacity: 15, autoAccept: true, packageChangeHours: null, closedWeekdays: [], open: "12:00", close: "23:00",
+    joined: 88, weight: 3, quality: 4.4, scheduledShare: 0.25,
+    reviews: ["الكشري طعمه مصري أصلي.", "البشاميل غني والكمية ممتازة.", "أم علي لذيذة."],
+    meals: [
+      { name: "كشري مصري", description: "رز وعدس ومعكرونة مع صلصة الطماطم والبصل المقرمش", category: "traditional", price: 25, photo: "koshari", prep: 30, allergens: "gluten" },
+      { name: "مكرونة بالبشاميل", description: "معكرونة باللحم المفروم وصلصة البشاميل من الفرن", category: "pasta", price: 35, photo: "macaroni-bechamel", prep: 45, allergens: "gluten,dairy,eggs" },
+      { name: "فتة ورق عنب", description: "ورق عنب محشي على رز وخبز محمّص", category: "traditional", price: 40, photo: "fatteh-grape-leaves", prep: 60, allergens: "gluten" },
+      { name: "أم علي", description: "رقائق عجين بالحليب والمكسرات من الفرن", category: "arabic_sweets", price: 18, photo: "umm-ali", prep: 30, allergens: "gluten,dairy,tree_nuts" },
     ],
     packages: [],
   },
 ];
-
-/** A cook who registered today and waits for approval (admin approvals screen). */
-export const PENDING_COOK = {
-  slug: "fatayer-munira",
-  kitchenName: "فطائر منيرة",
-  firstName: "منيرة", lastName: "القحطاني",
-  email: "fatayer.munira@mail.com",
-  phone: "+966509990011",
-  district: "حي الفيحاء",
-  lat: 27.015,
-  lng: 49.64,
-  bio: "فطائر ومعجنات طازجة للفطور والعشاء.",
-};
 
 // ---------------------------------------------------------------- customers
 
@@ -335,63 +358,45 @@ export interface CustomerSeed {
   language: "ar" | "en";
   allergies: string | null;
   dietaryNotes: string | null;
+  city: CityKey;
+  /** days since the account was created */
+  joined: number;
+  /** how often the customer orders compared with the others */
+  weight: number;
   addresses: AddressSeed[];
 }
 
+const home = (district: string, street: string, lat: number, lng: number): AddressSeed => ({ label: "المنزل", district, street, lat, lng, isDefault: true });
+
 export const CUSTOMERS: CustomerSeed[] = [
-  {
-    key: "ahmed",
-    firstName: "أحمد", lastName: "القحطاني",
-    email: "ahmed.alqahtani@mail.com",
-    phone: "+966552148830",
-    language: "ar",
-    allergies: "tree_nuts",
-    dietaryNotes: "أفضّل الأكل قليل الحرارة.",
-    addresses: [
-      { label: "المنزل", district: "حي الدفي", street: "شارع الملك فيصل، فيلا 12", lat: 27.03, lng: 49.633, isDefault: true },
-      { label: "العمل", district: "حي الفناتير", street: "طريق الجبيل الصناعية، مبنى 3", lat: 27.049, lng: 49.59, isDefault: false },
-    ],
-  },
-  {
-    key: "noura",
-    firstName: "نورة", lastName: "السبيعي",
-    email: "noura.alsubaie@mail.com",
-    phone: "+966553001122",
-    language: "ar",
-    allergies: null,
-    dietaryNotes: null,
-    addresses: [{ label: "المنزل", district: "حي الفناتير", street: "شارع الأمير نايف، منزل 14", lat: 27.055, lng: 49.592, isDefault: true }],
-  },
-  {
-    key: "abdullah",
-    firstName: "عبدالله", lastName: "الغامدي",
-    email: "abdullah.alghamdi@mail.com",
-    phone: "+966554002233",
-    language: "ar",
-    allergies: "dairy",
-    dietaryNotes: null,
-    addresses: [{ label: "المنزل", district: "حي جلمودة", street: "شارع 12، منزل 7", lat: 27.0, lng: 49.66, isDefault: true }],
-  },
-  {
-    key: "reem",
-    firstName: "ريم", lastName: "العتيبي",
-    email: "reem.alotaibi@mail.com",
-    phone: "+966555003344",
-    language: "ar",
-    allergies: null,
-    dietaryNotes: null,
-    addresses: [{ label: "المنزل", district: "حي الحويلات", street: "طريق الجبيل الصناعية، فيلا 20", lat: 27.038, lng: 49.65, isDefault: true }],
-  },
-  {
-    key: "sultan",
-    firstName: "سلطان", lastName: "الدوسري",
-    email: "sultan.aldosari@mail.com",
-    phone: "+966556004455",
-    language: "en",
-    allergies: null,
-    dietaryNotes: null,
-    addresses: [{ label: "المنزل", district: "حي الدانة", street: "شارع الأمير سلطان، عمارة 5، شقة 3", lat: 27.014, lng: 49.608, isDefault: true }],
-  },
+  // ---- Jubail
+  { key: "ahmed", firstName: "أحمد", lastName: "القحطاني", email: "ahmed.alqahtani@mail.com", phone: "+966553001101", language: "ar", allergies: "tree_nuts", dietaryNotes: "أفضّل الأكل قليل الحرارة.", city: "jubail", joined: 117, weight: 9, addresses: [home("حي الفناتير", "شارع نجد، فيلا 12", 27.14599, 49.55063)] },
+  { key: "noura", firstName: "نورة", lastName: "السبيعي", email: "noura.alsubaie@mail.com", phone: "+966553001102", language: "ar", allergies: null, dietaryNotes: null, city: "jubail", joined: 114, weight: 7,
+    addresses: [home("حي الدفي", "شارع الفردوس، منزل 14", 27.11776, 49.54036), { label: "العمل", district: "حي الدانة", street: "شارع الملك عبدالعزيز، مبنى 4", lat: 27.01484, lng: 49.651, isDefault: false }] },
+  { key: "abdullah", firstName: "عبدالله", lastName: "الغامدي", email: "abdullah.alghamdi@mail.com", phone: "+966553001103", language: "ar", allergies: "dairy", dietaryNotes: null, city: "jubail", joined: 109, weight: 6, addresses: [home("حي جلمودة", "شارع 12، منزل 7", 27.16743, 49.53735)] },
+  { key: "reem", firstName: "ريم", lastName: "العتيبي", email: "reem.alotaibi@mail.com", phone: "+966553001104", language: "ar", allergies: null, dietaryNotes: null, city: "jubail", joined: 104, weight: 6, addresses: [home("حي الحويلات", "شارع الورود، فيلا 20", 27.10146, 49.57354)] },
+  { key: "sultan", firstName: "سلطان", lastName: "الدوسري", email: "sultan.aldosari@mail.com", phone: "+966553001105", language: "en", allergies: null, dietaryNotes: null, city: "jubail", joined: 98, weight: 5, addresses: [home("حي الأندلس", "شارع الأمير سلطان، عمارة 5، شقة 3", 27.136, 49.5337)] },
+  { key: "faisal", firstName: "فيصل", lastName: "العمري", email: "faisal.alomari@mail.com", phone: "+966553001106", language: "ar", allergies: null, dietaryNotes: null, city: "jubail", joined: 107, weight: 6, addresses: [home("حي الدانة", "شارع البحر، منزل 44", 27.00772, 49.64898)] },
+  { key: "sarah", firstName: "سارة", lastName: "الشهري", email: "sarah.alshehri@mail.com", phone: "+966553001107", language: "ar", allergies: null, dietaryNotes: "بدون بصل إذا أمكن.", city: "jubail", joined: 85, weight: 5, addresses: [home("حي طيبة", "شارع النخيل، فيلا 8", 26.97751, 49.65241)] },
+  { key: "badr", firstName: "بدر", lastName: "الجهني", email: "badr.aljuhani@mail.com", phone: "+966553001108", language: "ar", allergies: null, dietaryNotes: null, city: "jubail", joined: 61, weight: 4, addresses: [home("حي الفناتير", "شارع الأندلس، عمارة 7، شقة 2", 27.142, 49.55117)] },
+  // ---- Dammam
+  { key: "nouf", firstName: "نوف", lastName: "الهاجري", email: "nouf.alhajri@mail.com", phone: "+966553001109", language: "ar", allergies: null, dietaryNotes: null, city: "dammam", joined: 119, weight: 8, addresses: [home("حي النزهة", "شارع 18، فيلا 6", 26.38565, 50.11101)] },
+  { key: "abdulrahman", firstName: "عبدالرحمن", lastName: "المطلق", email: "abdulrahman.almutlaq@mail.com", phone: "+966553001110", language: "ar", allergies: null, dietaryNotes: null, city: "dammam", joined: 116, weight: 7, addresses: [home("حي الأثير", "شارع الخليج، عمارة 12، شقة 4", 26.42769, 50.05941)] },
+  { key: "waad", firstName: "وعد", lastName: "الغامدي", email: "waad.alghamdi@mail.com", phone: "+966553001111", language: "ar", allergies: "shellfish", dietaryNotes: null, city: "dammam", joined: 111, weight: 6, addresses: [home("حي العدامة", "شارع الملك سعود، منزل 25", 26.4334, 50.10265)] },
+  { key: "majed_b", firstName: "ماجد", lastName: "البقمي", email: "majed.albuqami@mail.com", phone: "+966553001112", language: "ar", allergies: null, dietaryNotes: null, city: "dammam", joined: 103, weight: 6, addresses: [home("حي الحمراء", "شارع الأمير محمد بن فهد، منزل 40", 26.46891, 50.09052)] },
+  { key: "lama", firstName: "لمى", lastName: "الرشيدي", email: "lama.alrashidi@mail.com", phone: "+966553001113", language: "ar", allergies: null, dietaryNotes: null, city: "dammam", joined: 94, weight: 5, addresses: [home("حي الشعلة", "طريق القاعدة، فيلا 15", 26.35282, 50.08696)] },
+  { key: "turki", firstName: "تركي", lastName: "العنزي", email: "turki.alanazi@mail.com", phone: "+966553001114", language: "ar", allergies: null, dietaryNotes: null, city: "dammam", joined: 82, weight: 5, addresses: [home("حي طيبة", "شارع 9، منزل 27", 26.36382, 50.05601)] },
+  { key: "hind", firstName: "هند", lastName: "القرني", email: "hind.alqarni@mail.com", phone: "+966553001115", language: "ar", allergies: "gluten", dietaryNotes: null, city: "dammam", joined: 70, weight: 4, addresses: [home("حي المنار", "طريق الإمام محمد بن سعود، عمارة 2، شقة 6", 26.36784, 50.03396)] },
+  { key: "yousef", firstName: "يوسف", lastName: "الخالدي", email: "yousef.alkhaldi@mail.com", phone: "+966553001116", language: "en", allergies: null, dietaryNotes: null, city: "dammam", joined: 46, weight: 4, addresses: [home("حي الفيصلية", "شارع 21، منزل 5", 26.38984, 50.07083)] },
+  // ---- Khobar
+  { key: "mishal", firstName: "مشعل", lastName: "العجمي", email: "mishal.alajmi@mail.com", phone: "+966553001117", language: "ar", allergies: null, dietaryNotes: null, city: "khobar", joined: 99, weight: 7, addresses: [home("حي الخبر الشمالية", "الشارع الخامس، منزل 17", 26.28586, 50.21236)] },
+  { key: "rahaf", firstName: "رهف", lastName: "الشمراني", email: "rahaf.alshamrani@mail.com", phone: "+966553001118", language: "ar", allergies: null, dietaryNotes: null, city: "khobar", joined: 97, weight: 6, addresses: [home("حي الحمراء", "شارع 22، فيلا 10", 26.22849, 50.20562)] },
+  { key: "ziyad", firstName: "زياد", lastName: "المري", email: "ziyad.almarri@mail.com", phone: "+966553001119", language: "ar", allergies: null, dietaryNotes: null, city: "khobar", joined: 93, weight: 5, addresses: [home("حي الأندلس", "شارع الظهران، عمارة 3، شقة 8", 26.32159, 50.18257)] },
+  { key: "jawaher", firstName: "جواهر", lastName: "المالكي", email: "jawaher.almalki@mail.com", phone: "+966553001120", language: "ar", allergies: null, dietaryNotes: "أكل صحي قليل الدهون.", city: "khobar", joined: 90, weight: 6, addresses: [home("حي مدينة العمال", "الشارع العاشر، منزل 31", 26.29442, 50.20349)] },
+  { key: "omar", firstName: "عمر", lastName: "السلمي", email: "omar.alsulami@mail.com", phone: "+966553001121", language: "ar", allergies: null, dietaryNotes: null, city: "khobar", joined: 84, weight: 5, addresses: [home("حي العقربية", "شارع الأمير تركي، فيلا 3", 26.29063, 50.1903)] },
+  { key: "shahad", firstName: "شهد", lastName: "الزهراني", email: "shahad.alzahrani@mail.com", phone: "+966553001122", language: "ar", allergies: null, dietaryNotes: null, city: "khobar", joined: 72, weight: 4, addresses: [home("حي الثقبة", "شارع 4، منزل 19", 26.27883, 50.19122)] },
+  { key: "nasser", firstName: "ناصر", lastName: "اليامي", email: "nasser.alyami@mail.com", phone: "+966553001123", language: "ar", allergies: null, dietaryNotes: null, city: "khobar", joined: 58, weight: 4, addresses: [home("حي اليرموك", "شارع السلام، منزل 36", 26.30699, 50.22112)] },
+  { key: "ghadeer", firstName: "غدير", lastName: "الثبيتي", email: "ghadeer.althubaiti@mail.com", phone: "+966553001124", language: "en", allergies: null, dietaryNotes: null, city: "khobar", joined: 33, weight: 3, addresses: [home("حي العليا", "شارع الريحان، فيلا 22", 26.30232, 50.17366)] },
 ];
 
 // ---------------------------------------------------------------- drivers
@@ -406,109 +411,41 @@ export interface DriverSeed {
   vehicleType: string;
   /** canonical Saudi plate (src/domain/plate.ts): letters then digits */
   plate: string;
-  approved: boolean;
+  city: CityKey;
   isAvailable: boolean;
-  /** last known position and how many minutes ago it was sent */
+  /** last known position (where the driver usually waits) */
   lat: number;
   lng: number;
-  locationMinutesAgo: number;
-  /** earlier positions, oldest first (minutes ago, lat, lng) */
-  trail: [number, number, number][];
+  /** days since the administrator approved the driver */
+  joined: number;
+  weight: number;
+  quality: number;
 }
 
 export const DRIVERS: DriverSeed[] = [
-  { key: "khalid", firstName: "خالد", lastName: "الحربي", email: "khalid.alharbi@mail.com", phone: "+966557100001", vehicleType: "car · Toyota Camry · 2021 · white", plate: "ا ب ح 4521", approved: true, isAvailable: true, lat: 27.04, lng: 49.612, locationMinutesAgo: 1, trail: [[8, 27.052, 49.588], [6, 27.049, 49.595], [4, 27.045, 49.603], [2, 27.042, 49.608]] },
-  { key: "fahad", firstName: "فهد", lastName: "الشمري", email: "fahad.alshammari@mail.com", phone: "+966557100002", vehicleType: "motorcycle · Honda CB500 · 2022 · black", plate: "د هـ و 7310", approved: true, isAvailable: true, lat: 27.02, lng: 49.62, locationMinutesAgo: 2, trail: [[12, 27.027, 49.61], [7, 27.024, 49.615], [4, 27.022, 49.618]] },
-  { key: "majed", firstName: "ماجد", lastName: "الزهراني", email: "majed.alzahrani@mail.com", phone: "+966557100003", vehicleType: "car · Hyundai Elantra · 2020 · silver", plate: "س ع ن 2284", approved: true, isAvailable: true, lat: 27.05, lng: 49.6, locationMinutesAgo: 3, trail: [[11, 27.056, 49.598], [7, 27.053, 49.599], [5, 27.051, 49.6]] },
-  { key: "saad", firstName: "سعد", lastName: "العتيبي", email: "saad.alotaibi@mail.com", phone: "+966557100004", vehicleType: "car · Nissan Sunny · 2019 · grey", plate: "ر ق م 9087", approved: true, isAvailable: true, lat: 27.034, lng: 49.63, locationMinutesAgo: 1, trail: [[9, 27.043, 49.615], [6, 27.04, 49.62], [3, 27.037, 49.626]] },
-  { key: "abdullah_m", firstName: "عبدالله", lastName: "المطيري", email: "abdullah.almutairi@mail.com", phone: "+966557100005", vehicleType: "motorcycle · Yamaha NMAX · 2023 · blue", plate: "ل م ن 5512", approved: true, isAvailable: false, lat: 27.01, lng: 49.65, locationMinutesAgo: 130, trail: [[150, 27.012, 49.655], [140, 27.011, 49.652]] },
-  { key: "reem_a", firstName: "ريم", lastName: "العنزي", email: "reem.alanazi@mail.com", phone: "+966557100006", vehicleType: "car · Kia Pegas · 2022 · red", plate: "ط ى ك 3365", approved: true, isAvailable: false, lat: 27.045, lng: 49.62, locationMinutesAgo: 1500, trail: [[1520, 27.047, 49.622], [1510, 27.046, 49.621]] },
-  { key: "saeed", firstName: "سعيد", lastName: "الدوسري", email: "saeed.aldosari@mail.com", phone: "+966557100007", vehicleType: "car · Toyota Yaris · 2020 · white", plate: "هـ ن د 8201", approved: false, isAvailable: false, lat: 27.02, lng: 49.63, locationMinutesAgo: 0, trail: [] },
+  { key: "khalid", firstName: "خالد", lastName: "الحربي", email: "khalid.alharbi@mail.com", phone: "+966557100001", vehicleType: "car · Toyota Camry · 2021 · white", plate: "ا ب ح 4521", city: "jubail", isAvailable: true, lat: 27.11786, lng: 49.53703, joined: 116, weight: 10, quality: 4.8 },
+  { key: "fahad", firstName: "فهد", lastName: "الشمري", email: "fahad.alshammari@mail.com", phone: "+966557100002", vehicleType: "motorcycle · Honda CB500 · 2022 · black", plate: "د هـ و 7310", city: "jubail", isAvailable: true, lat: 27.09414, lng: 49.57001, joined: 112, weight: 7, quality: 4.4 },
+  { key: "majed", firstName: "ماجد", lastName: "الزهراني", email: "majed.alzahrani@mail.com", phone: "+966557100003", vehicleType: "car · Hyundai Elantra · 2020 · silver", plate: "س ع ن 2284", city: "jubail", isAvailable: true, lat: 27.01484, lng: 49.651, joined: 109, weight: 6, quality: 4.6 },
+  { key: "saad", firstName: "سعد", lastName: "العتيبي", email: "saad.alotaibi@mail.com", phone: "+966557100004", vehicleType: "car · Nissan Sunny · 2019 · grey", plate: "ر ق م 9087", city: "dammam", isAvailable: true, lat: 26.38919, lng: 50.06718, joined: 118, weight: 8, quality: 4.5 },
+  { key: "hassan", firstName: "حسن", lastName: "البوعينين", email: "hassan.albuainain@mail.com", phone: "+966557100005", vehicleType: "car · Hyundai Accent · 2021 · silver", plate: "ص ط ع 5530", city: "dammam", isAvailable: true, lat: 26.43499, lng: 50.10041, joined: 101, weight: 6, quality: 4.7 },
+  { key: "abdullah_m", firstName: "عبدالله", lastName: "المطيري", email: "abdullah.almutairi@mail.com", phone: "+966557100006", vehicleType: "motorcycle · Yamaha NMAX · 2023 · blue", plate: "ل م ن 5512", city: "dammam", isAvailable: false, lat: 26.37469, lng: 50.03182, joined: 80, weight: 4, quality: 4.3 },
+  { key: "rayan", firstName: "ريان", lastName: "الدوسري", email: "rayan.aldosari@mail.com", phone: "+966557100007", vehicleType: "car · Kia Rio · 2020 · blue", plate: "ف ق ل 7719", city: "khobar", isAvailable: true, lat: 26.30001, lng: 50.19489, joined: 98, weight: 7, quality: 4.6 },
+  { key: "yazeed", firstName: "يزيد", lastName: "الغامدي", email: "yazeed.alghamdi@mail.com", phone: "+966557100008", vehicleType: "motorcycle · Honda PCX · 2023 · red", plate: "ك ل م 6402", city: "khobar", isAvailable: true, lat: 26.26874, lng: 50.19384, joined: 74, weight: 5, quality: 4.5 },
 ];
 
-// ---------------------------------------------------------------- delivered orders of the month
+// ---------------------------------------------------------------- comments and chats
 
-export interface RatingSeed {
-  cook: number;
-  cookComment?: string;
-  driver?: number;
-  driverComment?: string;
-}
+/** Comments on a kitchen rated 4 or 5 stars (added to the kitchen's own reviews). */
+export const GOOD_COMMENTS = ["الطعم ممتاز والكمية كافية.", "وصل الطلب ساخناً والتغليف مرتب.", "تجربة جميلة وسأكرر الطلب.", "لذيذ جداً، شكراً جزيلاً."];
+/** Comments on a kitchen rated 3 stars or less. */
+export const WEAK_COMMENTS = ["الطعم جيد لكن الكمية أقل من المتوقع.", "وصل الطلب متأخراً قليلاً.", "جيد بشكل عام.", "الملح زائد قليلاً."];
+export const DRIVER_GOOD = ["وصل في الوقت، وتعامله راقٍ.", "توصيل سريع.", "تعامل محترم."];
+export const DRIVER_WEAK = ["تأخر قليلاً عن الموعد."];
 
-export interface DeliveredSeed {
-  /** days ago at Riyadh time HH:MM, or minutes ago for today's orders */
-  d?: number;
-  t?: string;
-  ago?: number;
-  customer: string;
-  cook: string;
-  items: [string, number][];
-  pay: "card" | "cash";
-  card?: [string, string];
-  fulfillment: "delivery" | "pickup";
-  driver?: string;
-  scheduled?: { date?: string; weekday?: number; window: number };
-  notes?: string;
-  rating?: RatingSeed;
-}
-
-const VISA_AHMED: [string, string] = ["visa", "4417"];
-const MADA_NOURA: [string, string] = ["mada", "7315"];
-const VISA_ABDULLAH: [string, string] = ["visa", "9931"];
-const VISA_REEM: [string, string] = ["visa", "6140"];
-const MADA_SULTAN: [string, string] = ["mada", "5208"];
-
-export const DRIVER_OK = "وصل في الوقت، وتعامله راقٍ.";
-
-export const DELIVERED: DeliveredSeed[] = [
-  { d: 30, t: "12:40", customer: "ahmed", cook: "mazaq-khatoon", items: [["كبسة دجاج", 2], ["فتوش", 1]], pay: "card", card: VISA_AHMED, fulfillment: "delivery", driver: "khalid", rating: { cook: 5, cookComment: "الكبسة لذيذة والكمية ممتازة.", driver: 5, driverComment: DRIVER_OK } },
-  { d: 29, t: "19:20", customer: "noura", cook: "kabsat-albayt", items: [["مندي دجاج", 1], ["سليق", 1]], pay: "cash", fulfillment: "delivery", driver: "fahad", rating: { cook: 4, cookComment: "المندي ممتاز واللحم طري.", driver: 4 } },
-  { d: 28, t: "13:10", customer: "abdullah", cook: "kabsa-hasawiya", items: [["الكبسة الحساوية", 2]], pay: "card", card: VISA_ABDULLAH, fulfillment: "pickup", rating: { cook: 5, cookComment: "كبسة حساوية أصلية." } },
-  { d: 27, t: "12:30", customer: "reem", cook: "hijaziyat-alomda", items: [["سليق", 1], ["سمبوسة", 2]], pay: "card", card: VISA_REEM, fulfillment: "delivery", driver: "majed", rating: { cook: 4, driver: 5, driverComment: "سريع ومرتب." } },
-  { d: 26, t: "09:00", customer: "sultan", cook: "masoub-aseel", items: [["معصوب", 2], ["كنافة", 1]], pay: "cash", fulfillment: "pickup", rating: { cook: 5, cookComment: "معصوب لذيذ جداً." } },
-  // scheduled on a Thursday: مندي لحم is offered on Sundays and Thursdays only
-  { customer: "ahmed", cook: "mazaq-khatoon", items: [["مندي لحم", 1], ["فتوش", 1]], pay: "card", card: VISA_AHMED, fulfillment: "delivery", driver: "khalid", scheduled: { weekday: 4, window: 1 }, notes: "الرز بدون زبيب لو سمحتم.", rating: { cook: 5, cookComment: "المندي ممتاز واللحم طري.", driver: 5, driverComment: DRIVER_OK } },
-  { d: 24, t: "13:00", customer: "noura", cook: "qutoof-wa-hala", items: [["لقيمات", 2], ["كنافة نابلسية", 1]], pay: "card", card: MADA_NOURA, fulfillment: "delivery", driver: "saad", rating: { cook: 4, cookComment: "اللقيمات طازجة.", driver: 4 } },
-  { d: 23, t: "19:30", customer: "abdullah", cook: "kabsat-albayt", items: [["كبسة لحم", 1], ["فتوش", 1]], pay: "cash", fulfillment: "delivery", driver: "khalid", rating: { cook: 3, cookComment: "الكمية أقل من المتوقع.", driver: 4 } },
-  { d: 22, t: "08:20", customer: "reem", cook: "areekat-aldeera", items: [["جريش", 1], ["معصوب", 1]], pay: "card", card: VISA_REEM, fulfillment: "pickup", rating: { cook: 4 } },
-  { d: 21, t: "20:10", customer: "sultan", cook: "kabsa-hasawiya", items: [["مندي لحم", 1], ["مشاوي مشكلة", 1]], pay: "card", card: MADA_SULTAN, fulfillment: "delivery", driver: "fahad", rating: { cook: 5, cookComment: "ممتاز.", driver: 5 } },
-  { d: 20, t: "13:30", customer: "ahmed", cook: "kabsat-albayt", items: [["كبسة دجاج", 2], ["فتوش", 1]], pay: "card", card: VISA_AHMED, fulfillment: "delivery", driver: "khalid", rating: { cook: 4, cookComment: "أفضل فتوش جربته.", driver: 5 } },
-  { d: 19, t: "12:00", customer: "noura", cook: "mazaq-khatoon", items: [["دجاج مشوي", 1], ["فتوش", 1]], pay: "cash", fulfillment: "delivery", driver: "majed", rating: { cook: 5, cookComment: "الدجاج المشوي طيب، والتغليف مرتب.", driver: 4 } },
-  { d: 18, t: "19:45", customer: "abdullah", cook: "zawq-hanan", items: [["مشاوي", 1], ["سمبوسة", 1]], pay: "card", card: VISA_ABDULLAH, fulfillment: "pickup", rating: { cook: 4 } },
-  { d: 17, t: "12:50", customer: "reem", cook: "hijaziyat-alomda", items: [["سليق", 2]], pay: "card", card: VISA_REEM, fulfillment: "delivery", driver: "saad", scheduled: { window: 1 }, rating: { cook: 5, cookComment: "سليق حجازي أصيل.", driver: 5, driverComment: "تعامل راقٍ." } },
-  { d: 15, t: "09:30", customer: "ahmed", cook: "masoub-aseel", items: [["معصوب", 1], ["لقيمات", 1]], pay: "card", card: VISA_AHMED, fulfillment: "pickup", rating: { cook: 5, cookComment: "حلا البيت." } },
-  { d: 14, t: "12:10", customer: "noura", cook: "kabsa-hasawiya", items: [["الكبسة الحساوية", 1], ["فتوش", 1]], pay: "card", card: MADA_NOURA, fulfillment: "delivery", driver: "khalid" },
-  { d: 13, t: "19:10", customer: "abdullah", cook: "mazaq-khatoon", items: [["كبسة دجاج", 1], ["جريش باللبن", 1]], pay: "cash", fulfillment: "delivery", driver: "fahad", rating: { cook: 4, cookComment: "الجريش ممتاز.", driver: 4 } },
-  { d: 12, t: "13:40", customer: "reem", cook: "kabsat-albayt", items: [["سليق", 1], ["كنافة", 1]], pay: "card", card: VISA_REEM, fulfillment: "delivery", driver: "reem_a", rating: { cook: 4, driver: 5 } },
-  { d: 10, t: "20:20", customer: "ahmed", cook: "mazaq-khatoon", items: [["دجاج مشوي", 2]], pay: "card", card: VISA_AHMED, fulfillment: "delivery", driver: "khalid", rating: { cook: 5, cookComment: "الدجاج المشوي طيب، والتغليف مرتب.", driver: 5, driverComment: DRIVER_OK } },
-  { d: 8, t: "13:05", customer: "abdullah", cook: "hijaziyat-alomda", items: [["كبسة دجاج", 1], ["سمبوسة", 1]], pay: "cash", fulfillment: "delivery", driver: "saad", rating: { cook: 5, cookComment: "ممتاز.", driver: 5 } },
-  { d: 7, t: "19:25", customer: "reem", cook: "zawq-hanan", items: [["سليق", 1], ["معصوب", 1]], pay: "card", card: VISA_REEM, fulfillment: "pickup", rating: { cook: 4, cookComment: "سليق طيب." } },
-  { d: 6, t: "12:45", customer: "sultan", cook: "kabsat-albayt", items: [["مندي دجاج", 2], ["فتوش", 1]], pay: "card", card: MADA_SULTAN, fulfillment: "delivery", driver: "khalid", rating: { cook: 5, cookComment: "المندي ممتاز واللحم طري.", driver: 5 } },
-  { d: 4, t: "09:20", customer: "noura", cook: "masoub-aseel", items: [["كنافة", 2]], pay: "card", card: MADA_NOURA, fulfillment: "pickup", rating: { cook: 5, cookComment: "كنافة ممتازة." } },
-  { d: 3, t: "12:15", customer: "abdullah", cook: "qutoof-wa-hala", items: [["لقيمات", 3]], pay: "card", card: VISA_ABDULLAH, fulfillment: "delivery", driver: "majed", rating: { cook: 4, driver: 4 } },
-  // this order receives the failed partial refund (one item arrived cold)
-  { d: 2, t: "19:40", customer: "reem", cook: "mazaq-khatoon", items: [["كبسة دجاج", 1], ["فتوش", 1]], pay: "card", card: VISA_REEM, fulfillment: "delivery", driver: "saad", rating: { cook: 3, cookComment: "الفتوش وصل بارداً.", driver: 5, driverComment: DRIVER_OK } },
-  { d: 1, t: "12:30", customer: "sultan", cook: "hijaziyat-alomda", items: [["سليق", 1], ["معصوب", 1]], pay: "cash", fulfillment: "delivery", driver: "abdullah_m" },
-  { ago: 240, customer: "ahmed", cook: "kabsat-albayt", items: [["كبسة دجاج", 1]], pay: "cash", fulfillment: "pickup", rating: { cook: 4 } },
-  { ago: 150, customer: "noura", cook: "qutoof-wa-hala", items: [["فتوش", 1], ["لقيمات", 1]], pay: "card", card: MADA_NOURA, fulfillment: "delivery", driver: "khalid", rating: { cook: 5, cookComment: "سريع ولذيذ.", driver: 5 } },
-];
-
-// ---------------------------------------------------------------- chats
-
-/** Customer <-> cook thread (D3 screen 1-16): minutes ago, sender, body, read by the cook. */
-export const COOK_THREAD: [number, "customer" | "cook", string, boolean][] = [
-  [2 * 24 * 60 + 100, "customer", "مرحباً، هل الكبسة اليوم حارة؟", true],
-  [2 * 24 * 60 + 95, "cook", "أهلاً وسهلاً. الكبسة متوسطة الحرارة، ويمكن تخفيفها عند الطلب.", true],
-  [2 * 24 * 60 + 90, "customer", "ممتاز. هل توجد باقة عشاء؟", true],
-  [2 * 24 * 60 + 80, "cook", "نعم، توجد في صفحة الباقات.", true],
-  [40, "customer", "تم حجز يوم الأحد من باقة الغداء، فهل يمكن تجهيز مندي لحم؟", false],
-  [35, "customer", "ويُرجى أن يكون الرز بدون زبيب.", false],
-];
-
-/** Customer <-> driver thread inside the on-the-way order (D3 screen 4-6). */
-export const DRIVER_THREAD: [number, "customer" | "driver", string, boolean][] = [
-  [7, "driver", "مرحباً، تم استلام الطلب من كبسة البيت وهو في الطريق.", true],
-  [6, "customer", "أهلاً، البيت فيلا 12، الباب الأبيض.", true],
-  [5, "driver", "حاضر.", true],
-  [2, "customer", "شكراً، في الانتظار.", false],
+/** Short chats between a customer and a kitchen; every message is already read. */
+export const CHATS: ["customer" | "cook", string][][] = [
+  [["customer", "مرحباً، هل يمكن تجهيز الطلب بدون بصل؟"], ["cook", "أهلاً، نعم، يُرجى كتابة ذلك في ملاحظات الطلب."], ["customer", "تم، شكراً جزيلاً."]],
+  [["customer", "مرحباً، هل الطلب متاح غداً للغداء؟"], ["cook", "أهلاً، نعم متاح، ويمكن جدولة الطلب على فترة الغداء."], ["customer", "ممتاز، شكراً."]],
+  [["customer", "هل توجد كميات للمناسبات؟"], ["cook", "نعم، يُرجى الطلب قبلها بيوم على الأقل."], ["customer", "جميل، سأطلب قريباً."]],
+  [["customer", "وصل الطلب، شكراً على الاهتمام."], ["cook", "بالعافية، وشكراً على الطلب."]],
 ];

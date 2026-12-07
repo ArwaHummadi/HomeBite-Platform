@@ -1,8 +1,8 @@
 // Home cook portal: log in as the demo cook, open every page, then exercise the main actions.
-// Expects the running server and the demo seed: khatoon.kitchen@mail.com / HomeBite123.
+// Expects the running server and the demo seed: homey.loaf@mail.com / HomeBite123.
 import { expect, test, type Page } from "@playwright/test";
 
-const EMAIL = "khatoon.kitchen@mail.com";
+const EMAIL = "homey.loaf@mail.com";
 const PASSWORD = "HomeBite123";
 
 test.use({ viewport: { width: 1280, height: 800 } });

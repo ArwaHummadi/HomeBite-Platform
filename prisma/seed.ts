@@ -1,29 +1,35 @@
 // HomeBite demo seed.
-// Idempotent: truncates every table, then inserts a complete Jubail demo whose dates are relative
-// to now. Amounts are frozen with the same domain functions the services use (fee, commission,
-// wallet transactions), so the demo data obeys the business rules. Run: npx tsx prisma/seed.ts
+// Empties every table, then loads the demo: twelve home kitchens in Jubail, Dammam and Khobar with
+// their customers and drivers, and about four months of finished history: delivered orders,
+// completed packages, payments, wallet entries, ratings, weekly bank transfers, featured ads and a
+// few chats. Nothing is left waiting: no pending, preparing or on-the-way orders, no open refunds
+// and no accounts waiting for approval. Dates are relative to today, and amounts use the same
+// domain functions as the services (delivery fee, commission, wallet entries), so the data obeys
+// the business rules.
+// Run: npx tsx prisma/seed.ts   (add --clean for the accounts and menus only)
 import "dotenv/config";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 import { appEnv } from "@/server/env";
 import bcrypt from "bcryptjs";
 import { SETTING_DEFS, settingDefaults, num, windows as settingWindows, type DeliveryWindow } from "@/domain/settings";
 import { deliveryFeeFromSettings } from "@/domain/fee";
 import { transactionsForDelivery, packageCreditAmount } from "@/domain/wallet";
-import { selectWave, offerExpiry } from "@/domain/waves";
 import { expiryDate } from "@/domain/packages";
 import { haversineKm, mapsLink } from "@/lib/geo";
 import { pct, round2 } from "@/lib/money";
-import { toDbDate, weekdayOf } from "@/lib/time";
-import { ADMIN, CITIES, COOKS, COOK_THREAD, CUSTOMERS, DELIVERED, DRIVERS, DRIVER_THREAD, PASSWORD, PENDING_COOK, type RatingSeed } from "./seed/data";
-import { TODAY, at, atDate, copyAsset, uploadSeedAssets, dayFromNow, dayStr, daysAgo, demoPin, hoursAgo, lastWeekday, minutesAgo, nextWeekday, plusMinutes, secondsFromNow, shiftHhmm } from "./seed/util";
+import { addDays, hhmmToMinutes, toDbDate, weekdayOf } from "@/lib/time";
+import { ADMIN, CHATS, CITIES, CITY_ID, COOKS, CUSTOMERS, DRIVERS, DRIVER_GOOD, DRIVER_WEAK, GOOD_COMMENTS, PASSWORD, SAMPLE_DOCUMENT, WEAK_COMMENTS, type CookSeed, type CustomerSeed, type DriverSeed } from "./seed/data";
+import { NOW, TODAY, at, atDate, copyAsset, dayStr, demoPin, minutesAgo, plusMinutes, shiftHhmm, uploadSeedAssets } from "./seed/util";
 
 const prisma = new PrismaClient();
 const settings = settingDefaults();
 const COMMISSION_RATE = num(settings, "platform_commission_rate");
 const DRIVER_SHARE_RATE = num(settings, "driver_platform_share_rate");
+const SEARCH_RADIUS_KM = num(settings, "customer_search_radius_km");
+const DRIVER_RADIUS_KM = num(settings, "driver_offer_radius_km");
+const FEATURED_WEEK = num(settings, "featured_ad_price_per_week_sar");
 const WINDOWS: DeliveryWindow[] = settingWindows(settings);
-const OFFER_TIMEOUT_S = num(settings, "offer_timeout_seconds");
-const WAVE_SIZE = num(settings, "offer_wave_size");
+const HISTORY_DAYS = 120;
 
 // Table names in dependency-free truncate order (CASCADE handles the references anyway).
 const TABLES = [
@@ -32,203 +38,262 @@ const TABLES = [
   "driver_location", "driver", "cook_day", "cook_working_hours", "home_cook", "city", "admin", "customer",
 ];
 
-// ---------------------------------------------------------------- lookups filled while seeding
+/**
+ * `SEED_HISTORY=0` (or `--clean`) loads a clean start: the accounts, kitchens, meals, packages and
+ * settings only. Without it the seed also loads the four months of finished history.
+ */
+const WITH_HISTORY = process.env.SEED_HISTORY !== "0" && !process.argv.includes("--clean");
 
-interface CookRef { id: number; slug: string; lat: number; lng: number; autoAccept: boolean; closedWeekdays: number[]; meals: Map<string, { id: number; price: number }> }
-interface AddressRef { id: number; lat: number; lng: number }
-interface CustomerRef { id: number; addresses: Map<string, AddressRef>; defaultAddress: AddressRef }
+// ---------------------------------------------------------------- repeatable random numbers
 
-const cooks = new Map<string, CookRef>();
-const customers = new Map<string, CustomerRef>();
-const drivers = new Map<string, { id: number; lat: number; lng: number; isAvailable: boolean }>();
-let adminId = 0;
-
-function cook(slug: string): CookRef {
-  const c = cooks.get(slug);
-  if (!c) throw new Error(`unknown cook ${slug}`);
-  return c;
+let state = 20261207;
+function rnd(): number {
+  state |= 0;
+  state = (state + 0x6d2b79f5) | 0;
+  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
-function customer(key: string): CustomerRef {
-  const c = customers.get(key);
-  if (!c) throw new Error(`unknown customer ${key}`);
-  return c;
+const int = (a: number, b: number) => a + Math.floor(rnd() * (b - a + 1));
+const chance = (p: number) => rnd() < p;
+function pick<T>(list: T[]): T {
+  return list[Math.floor(rnd() * list.length)];
 }
-function driver(key: string): number {
-  const d = drivers.get(key);
-  if (!d) throw new Error(`unknown driver ${key}`);
-  return d.id;
-}
-function meal(slug: string, name: string): { id: number; price: number } {
-  const m = cook(slug).meals.get(name);
-  if (!m) throw new Error(`unknown meal ${name} of ${slug}`);
-  return m;
-}
-
-// ---------------------------------------------------------------- order factory
-
-type OrderStatus = "pending" | "preparing" | "ready" | "on_the_way" | "delivered" | "rejected" | "cancelled";
-
-interface OrderSpec {
-  customer: string;
-  /** address label; omitted = default address (ignored for pickup) */
-  addressLabel?: string;
-  cook: string;
-  type: "instant" | "scheduled" | "package";
-  fulfillment: "delivery" | "pickup";
-  items: [string, number][];
-  pay?: "card" | "cash";
-  card?: [string, string];
-  status: OrderStatus;
-  placedAt: Date;
-  acceptedAt?: Date;
-  readyAt?: Date;
-  pickedUpAt?: Date;
-  deliveredAt?: Date;
-  cancelledAt?: Date;
-  cancelReason?: string;
-  driver?: string;
-  scheduledDate?: string;
-  window?: DeliveryWindow;
-  notes?: string;
-  pin?: string;
-  purchaseId?: number;
-  /** delivery fee frozen in the purchase for package orders */
-  packageFee?: number;
-  dispatchState?: string;
-  dispatchCycles?: number;
-  pendingPromptAt?: Date;
-  rating?: RatingSeed;
-}
-
-let orderCounter = 0;
-
-async function createOrder(s: OrderSpec) {
-  orderCounter++;
-  const c = customer(s.customer);
-  const k = cook(s.cook);
-  const address = s.fulfillment === "delivery" ? (s.addressLabel ? c.addresses.get(s.addressLabel)! : c.defaultAddress) : null;
-  const items = s.items.map(([name, qty]) => {
-    const m = meal(s.cook, name);
-    return { mealId: m.id, quantity: qty, unitPrice: m.price, lineTotal: round2(m.price * qty) };
-  });
-  const subtotal = round2(items.reduce((sum, i) => sum + i.lineTotal, 0));
-  const distanceKm = address ? round2(haversineKm({ lat: address.lat, lng: address.lng }, { lat: k.lat, lng: k.lng })) : null;
-  // Package orders are prepaid: the fee frozen in the purchase, no commission of their own.
-  const deliveryFee = s.fulfillment === "pickup" ? 0 : s.type === "package" ? (s.packageFee ?? 0) : deliveryFeeFromSettings(distanceKm ?? 0, settings);
-  const commissionAmount = s.type === "package" ? 0 : pct(subtotal, COMMISSION_RATE);
-  const totalAmount = round2(subtotal + deliveryFee);
-  const delivered = s.status === "delivered";
-  const cashCollected = delivered && s.pay === "cash" ? totalAmount : null;
-
-  const order = await prisma.order.create({
-    data: {
-      customerId: c.id,
-      cookId: k.id,
-      orderType: s.type,
-      purchaseId: s.purchaseId ?? null,
-      fulfillmentType: s.fulfillment,
-      addressId: address?.id ?? null,
-      scheduledDate: s.scheduledDate ? toDbDate(s.scheduledDate) : null,
-      windowStart: s.window?.start ?? null,
-      windowEnd: s.window?.end ?? null,
-      status: s.status,
-      subtotal,
-      deliveryFee,
-      commissionRate: COMMISSION_RATE,
-      commissionAmount,
-      totalAmount,
-      distanceKm,
-      deliveryPin: s.pin ?? demoPin(orderCounter),
-      cashCollected,
-      driverId: s.driver ? driver(s.driver) : null,
-      customerNotes: s.notes ?? null,
-      placedAt: s.placedAt,
-      acceptedAt: s.acceptedAt ?? null,
-      readyAt: s.readyAt ?? null,
-      pickedUpAt: s.pickedUpAt ?? null,
-      deliveredAt: s.deliveredAt ?? null,
-      cancelledAt: s.cancelledAt ?? null,
-      cancelReason: s.cancelReason ?? null,
-      dispatchState: s.dispatchState ?? null,
-      dispatchCycles: s.dispatchCycles ?? 0,
-      pendingPromptAt: s.pendingPromptAt ?? null,
-      items: { create: items },
-    },
-  });
-
-  // One payment per instant/scheduled order; package orders are covered by the purchase payment.
-  let paymentId: number | null = null;
-  if (s.type !== "package" && s.pay) {
-    const paid = s.pay === "card" || delivered;
-    const payment = await prisma.payment.create({
-      data: {
-        orderId: order.id,
-        amount: totalAmount,
-        method: s.pay,
-        cardType: s.pay === "card" ? s.card?.[0] ?? "visa" : null,
-        cardLast4: s.pay === "card" ? s.card?.[1] ?? "0000" : null,
-        status: paid ? "paid" : "pending",
-        paidAt: s.pay === "card" ? plusMinutes(s.placedAt, 1) : delivered ? s.deliveredAt! : null,
-        gatewayReference: s.pay === "card" ? `mock_pay_${String(order.id).padStart(6, "0")}` : null,
-        createdAt: s.placedAt,
-      },
-    });
-    paymentId = payment.id;
+function weighted<T>(list: T[], weight: (x: T) => number): T {
+  const total = list.reduce((s, x) => s + weight(x), 0);
+  let r = rnd() * total;
+  for (const x of list) {
+    r -= weight(x);
+    if (r <= 0) return x;
   }
+  return list[list.length - 1];
+}
+const hhmm = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
-  // Wallet transactions exactly as the delivery service would record them (D2 I.8).
-  if (delivered) {
-    const drafts = transactionsForDelivery({
-      orderType: s.type,
-      fulfillmentType: s.fulfillment,
-      paymentMethod: s.pay ?? "card",
-      subtotal,
-      commissionAmount,
-      deliveryFee,
-      cashCollected: cashCollected ?? 0,
-      driverShareRate: DRIVER_SHARE_RATE,
-      hasDriver: !!s.driver,
-    });
-    for (const d of drafts) {
-      await prisma.walletTransaction.create({
-        data: {
-          cookId: d.party === "cook" ? k.id : null,
-          driverId: d.party === "driver" ? driver(s.driver!) : null,
-          type: d.type,
-          amount: d.amount,
-          orderId: order.id,
-          description: WALLET_TEXT[d.type](order.id),
-          createdAt: s.deliveredAt!,
-        },
-      });
-    }
-    if (s.rating) {
-      const ratedAt = plusMinutes(s.deliveredAt!, 90);
-      // ERD v2: one row per side, linked to the order only
-      await prisma.rating.create({ data: { orderId: order.id, ratedSide: "cook", stars: s.rating.cook, comment: s.rating.cookComment ?? null, createdAt: ratedAt } });
-      if (s.driver && s.rating.driver) {
-        await prisma.rating.create({ data: { orderId: order.id, ratedSide: "driver", stars: s.rating.driver, comment: s.rating.driverComment ?? null, createdAt: ratedAt } });
+/** Stars spread around the given average: mostly 4 and 5, sometimes 3, rarely 2. */
+function stars(quality: number): number {
+  return Math.min(5, Math.max(2, Math.round(quality + (rnd() + rnd() - 1) * 1.4)));
+}
+
+// ---------------------------------------------------------------- rows created while seeding
+
+interface MealRef { id: number; name: string; price: number; prep: number | null; days: number[]; weight: number }
+interface PackageRef { id: number; name: string; price: number; mealsCount: number; validityDays: number; meals: MealRef[] }
+interface CookRef { id: number; seed: CookSeed; meals: MealRef[]; packages: PackageRef[] }
+interface AddressRef { id: number; lat: number; lng: number }
+interface CustomerRef { id: number; seed: CustomerSeed; card: [string, string]; addresses: AddressRef[] }
+interface DriverRef { id: number; seed: DriverSeed }
+
+const cooks: CookRef[] = [];
+const customers: CustomerRef[] = [];
+const drivers: DriverRef[] = [];
+
+const CARDS: [string, number][] = [["mada", 5], ["visa", 3], ["mastercard", 2]];
+
+// ---------------------------------------------------------------- history plan
+
+interface RatingPlan { cook: number; cookComment: string | null; driver: number | null; driverComment: string | null; at: Date }
+interface OfferPlan { driver: DriverRef; response: "accepted" | "rejected" | "expired"; offeredAt: Date; respondedAt: Date | null }
+interface PurchasePlan { id: number; pkg: PackageRef; cook: CookRef; customer: CustomerRef; address: AddressRef | null; purchasedAt: Date; expires: string; fee: number; distanceKm: number | null; creditedAt: Date }
+interface OrderPlan {
+  cook: CookRef;
+  customer: CustomerRef;
+  address: AddressRef | null;
+  type: "instant" | "scheduled" | "package";
+  purchase: PurchasePlan | null;
+  items: { meal: MealRef; qty: number }[];
+  pay: "card" | "cash" | null;
+  date: string;
+  window: DeliveryWindow | null;
+  placedAt: Date;
+  acceptedAt: Date;
+  readyAt: Date;
+  pickedUpAt: Date | null;
+  deliveredAt: Date;
+  driver: DriverRef | null;
+  offers: OfferPlan[];
+  fee: number;
+  distanceKm: number | null;
+  rating: RatingPlan | null;
+}
+
+const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => haversineKm(a, b);
+const cookPoint = (k: CookRef) => ({ lat: k.seed.lat, lng: k.seed.lng });
+
+/** The customer's first address (default first) inside the kitchen's search radius. */
+function addressNear(c: CustomerRef, k: CookRef): AddressRef | null {
+  return c.addresses.find((a) => km(a, cookPoint(k)) <= SEARCH_RADIUS_KM) ?? null;
+}
+/** Drivers already working `back` days ago who wait near the kitchen. */
+function driversNear(k: CookRef, back: number): DriverRef[] {
+  return drivers.filter((d) => d.seed.joined > back && km(d.seed, cookPoint(k)) <= DRIVER_RADIUS_KM);
+}
+/** Delivery windows that fall inside the kitchen's working hours. */
+function windowsOf(k: CookRef): DeliveryWindow[] {
+  return WINDOWS.filter((w) => hhmmToMinutes(w.start) >= hhmmToMinutes(k.seed.open) && hhmmToMinutes(w.end) <= hhmmToMinutes(k.seed.close));
+}
+
+const load = new Map<string, number>();
+const fits = (k: CookRef, date: string) => (load.get(`${k.id}|${date}`) ?? 0) < k.seed.dailyCapacity;
+const take = (k: CookRef, date: string) => load.set(`${k.id}|${date}`, (load.get(`${k.id}|${date}`) ?? 0) + 1);
+
+function ratingFor(k: CookRef, driver: DriverRef | null, deliveredAt: Date, cookShare: number, driverShare: number): RatingPlan | null {
+  if (!chance(cookShare)) return null;
+  const s = stars(k.seed.quality);
+  const cookComment = s >= 4 ? pick([...k.seed.reviews, ...k.seed.reviews, ...GOOD_COMMENTS, null, null, null]) : pick([...WEAK_COMMENTS, null]);
+  let ds: number | null = null;
+  let driverComment: string | null = null;
+  if (driver && chance(driverShare)) {
+    ds = stars(driver.seed.quality);
+    driverComment = ds >= 4 ? pick([...DRIVER_GOOD, null, null]) : pick([...DRIVER_WEAK, null]);
+  }
+  let ratedAt = plusMinutes(deliveredAt, int(20, 600));
+  if (ratedAt > minutesAgo(5)) ratedAt = plusMinutes(deliveredAt, 10);
+  return { cook: s, cookComment, driver: ds, driverComment, at: ratedAt };
+}
+
+function offersFor(k: CookRef, driver: DriverRef, back: number, offeredAt: Date): OfferPlan[] {
+  const out: OfferPlan[] = [{ driver, response: "accepted", offeredAt, respondedAt: new Date(offeredAt.getTime() + int(6, 50) * 1000) }];
+  const others = driversNear(k, back).filter((d) => d.id !== driver.id);
+  for (const o of others.slice(0, int(0, 2))) {
+    out.push(chance(0.45) ? { driver: o, response: "rejected", offeredAt, respondedAt: new Date(offeredAt.getTime() + int(5, 40) * 1000) } : { driver: o, response: "expired", offeredAt, respondedAt: null });
+  }
+  return out;
+}
+
+/** Package purchases, each used up before today, with their booked days. */
+function planPurchases(): { purchases: PurchasePlan[]; orders: OrderPlan[] } {
+  const purchases: PurchasePlan[] = [];
+  const orders: OrderPlan[] = [];
+  for (const k of cooks) {
+    for (const p of k.packages) {
+      const count = p.mealsCount >= 20 ? 2 : p.mealsCount <= 5 ? 4 : 3;
+      for (let i = 0; i < count; i++) {
+        for (let attempt = 0; attempt < 8; attempt++) {
+          const span = Math.ceil(p.mealsCount * 1.6) + 3;
+          const latest = Math.min(k.seed.joined - 1, HISTORY_DAYS - 2);
+          if (latest < span + 2) break;
+          const back = int(span + 2, latest);
+          const pool = customers.filter((c) => c.seed.joined > back && addressNear(c, k));
+          if (!pool.length) continue;
+          const c = weighted(pool, (x) => x.seed.weight);
+          const purchaseDay = dayStr(back);
+          const expires = expiryDate(purchaseDay, p.validityDays);
+          const days: { date: string; meal: MealRef; back: number }[] = [];
+          let d = back - 1;
+          while (days.length < p.mealsCount && d >= 1) {
+            const date = dayStr(d);
+            if (date >= expires) break;
+            const wd = weekdayOf(date);
+            const choices = p.meals.filter((m) => !m.days.length || m.days.includes(wd));
+            if (!k.seed.closedWeekdays.includes(wd) && choices.length && fits(k, date) && !days.some((x) => x.date === date)) {
+              days.push({ date, meal: pick(choices), back: d });
+              d -= p.validityDays <= 14 || p.mealsCount >= 10 ? 1 : int(1, 2);
+            } else d--;
+          }
+          if (days.length < p.mealsCount) continue;
+
+          const near = driversNear(k, back);
+          const delivery = near.length > 0 && chance(0.6);
+          const address = delivery ? addressNear(c, k) : null;
+          const distanceKm = address ? round2(km(address, cookPoint(k))) : null;
+          const fee = address ? deliveryFeeFromSettings(distanceKm ?? 0, settings) : 0;
+          const wins = windowsOf(k);
+          const window = wins.find((w) => w.start === "12:00") ?? wins[0];
+          const purchasedAt = at(back, hhmm(int(9 * 60, 16 * 60)));
+          const plan: PurchasePlan = { id: 0, pkg: p, cook: k, customer: c, address, purchasedAt, expires, fee, distanceKm, creditedAt: purchasedAt };
+          for (const [j, day] of days.entries()) {
+            take(k, day.date);
+            const placedAt = atDate(addDays(day.date, -1), hhmm(int(17 * 60, 21 * 60 + 30)));
+            const acceptedAt = plusMinutes(placedAt, k.seed.autoAccept ? 0.2 : int(15, 120));
+            const readyAt = atDate(day.date, shiftHhmm(window.start, -int(15, 30)));
+            const pickedUpAt = delivery ? plusMinutes(readyAt, int(4, 12)) : null;
+            const deliveredAt = delivery ? plusMinutes(pickedUpAt!, int(12, 30)) : plusMinutes(readyAt, int(8, 40));
+            const driver = delivery ? weighted(driversNear(k, day.back), (x) => x.seed.weight) : null;
+            if (j === 0) plan.creditedAt = acceptedAt;
+            orders.push({
+              cook: k, customer: c, address, type: "package", purchase: plan, items: [{ meal: day.meal, qty: 1 }], pay: null, date: day.date, window,
+              placedAt, acceptedAt, readyAt, pickedUpAt, deliveredAt, driver, offers: driver ? offersFor(k, driver, day.back, plusMinutes(readyAt, -int(15, 30))) : [],
+              fee, distanceKm, rating: ratingFor(k, driver, deliveredAt, 0.5, 0.6),
+            });
+          }
+          purchases.push(plan);
+          break;
+        }
       }
     }
   }
-
-  return { id: order.id, paymentId, totalAmount, subtotal, deliveryFee, items: items.map((i, idx) => ({ ...i, name: s.items[idx][0] })) };
+  return { purchases, orders };
 }
 
-const WALLET_TEXT: Record<string, (orderId: number) => string> = {
-  order_credit: (id) => `صافي الطلب #${id} بعد عمولة المنصة`,
-  delivery_credit: (id) => `رسوم توصيل الطلب #${id}`,
-  cash_share: (id) => `نقد مُحصَّل من العميل للطلب #${id}`,
-};
+/** Instant and scheduled orders of every day, more as the platform grows, more at the weekend. */
+function planOrders(): OrderPlan[] {
+  const orders: OrderPlan[] = [];
+  for (let d = HISTORY_DAYS; d >= 1; d--) {
+    const date = dayStr(d);
+    const wd = weekdayOf(date);
+    let n = Math.round(2 + 8 * (1 - d / HISTORY_DAYS)) + (wd === 4 || wd === 5 ? 2 : 0) + int(-1, 1);
+    for (; n > 0; n--) {
+      const open = cooks.filter((k) => k.seed.joined > d && !k.seed.closedWeekdays.includes(wd) && fits(k, date));
+      if (!open.length) break;
+      const k = weighted(open, (x) => x.seed.weight);
+      const pool = customers.filter((c) => c.seed.joined > d && addressNear(c, k));
+      if (!pool.length) continue;
+      const c = weighted(pool, (x) => x.seed.weight);
+      const menu = k.meals.filter((m) => !m.days.length || m.days.includes(wd));
+      if (!menu.length) continue;
+      const chosen = new Map<number, { meal: MealRef; qty: number }>();
+      for (let i = int(1, 3); i > 0; i--) {
+        const m = weighted(menu, (x) => x.weight);
+        if (!chosen.has(m.id)) chosen.set(m.id, { meal: m, qty: chance(0.3) ? 2 : 1 });
+      }
+      const items = [...chosen.values()];
+      const near = driversNear(k, d);
+      const delivery = near.length > 0 && chance(0.72);
+      const address = delivery ? addressNear(c, k) : null;
+      const distanceKm = address ? round2(km(address, cookPoint(k))) : null;
+      const fee = address ? deliveryFeeFromSettings(distanceKm ?? 0, settings) : 0;
+      const wins = windowsOf(k);
+      const scheduled = wins.length > 0 && chance(k.seed.scheduledShare);
+      const prep = Math.max(...items.map((i) => i.meal.prep ?? 15));
+
+      let window: DeliveryWindow | null = null;
+      let placedAt: Date, acceptedAt: Date, readyAt: Date, pickedUpAt: Date | null, deliveredAt: Date;
+      if (scheduled) {
+        window = pick(wins);
+        placedAt = atDate(addDays(date, -1), hhmm(int(16 * 60, 22 * 60)));
+        acceptedAt = plusMinutes(placedAt, k.seed.autoAccept ? 0.2 : int(10, 150));
+        deliveredAt = atDate(date, shiftHhmm(window.start, int(5, 100)));
+        pickedUpAt = delivery ? plusMinutes(deliveredAt, -int(12, 25)) : null;
+        readyAt = plusMinutes(pickedUpAt ?? deliveredAt, -int(5, 20));
+      } else {
+        const lo = hhmmToMinutes(k.seed.open) + 30;
+        const hi = hhmmToMinutes(k.seed.close) - 60 - Math.min(prep, 60);
+        const band = chance(0.5) ? [11 * 60 + 30, 14 * 60] : [18 * 60 + 30, 21 * 60 + 30];
+        const from = Math.max(lo, band[0]);
+        const to = Math.min(hi, band[1]);
+        const minute = from <= to ? int(from, to) : int(lo, Math.max(lo, hi));
+        placedAt = atDate(date, hhmm(minute));
+        acceptedAt = plusMinutes(placedAt, k.seed.autoAccept ? 0.2 : int(3, 12));
+        readyAt = plusMinutes(acceptedAt, prep + int(-5, 10));
+        pickedUpAt = delivery ? plusMinutes(readyAt, int(4, 14)) : null;
+        deliveredAt = delivery ? plusMinutes(pickedUpAt!, int(10, 30)) : plusMinutes(readyAt, int(5, 25));
+      }
+      if (deliveredAt > minutesAgo(15)) continue;
+      take(k, date);
+      const driver = delivery ? weighted(near, (x) => x.seed.weight) : null;
+      const offeredAt = scheduled ? new Date(Math.max(acceptedAt.getTime(), plusMinutes(readyAt, -int(15, 30)).getTime())) : plusMinutes(acceptedAt, 1);
+      orders.push({
+        cook: k, customer: c, address, type: scheduled ? "scheduled" : "instant", purchase: null, items, pay: chance(0.62) ? "card" : "cash", date, window,
+        placedAt, acceptedAt, readyAt, pickedUpAt, deliveredAt, driver, offers: driver ? offersFor(k, driver, d, offeredAt) : [],
+        fee, distanceKm, rating: ratingFor(k, driver, deliveredAt, 0.66, 0.8),
+      });
+    }
+  }
+  return orders;
+}
 
 // ---------------------------------------------------------------- main
-
-/**
- * `SEED_HISTORY=0` (or `--clean`) loads a clean start: the accounts, kitchens, meals, packages and
- * settings only. Without it the seed also loads a past: package purchases, orders in every status,
- * payments, wallet entries, refunds, payouts, featured ads, chats and ratings.
- */
-const WITH_HISTORY = process.env.SEED_HISTORY !== "0" && !process.argv.includes("--clean");
 
 async function main() {
   // The demo seed empties every table, so it never runs against a production site
@@ -240,17 +305,13 @@ async function main() {
 
   // ---- cities and settings
   await prisma.city.createMany({ data: CITIES.map(([nameAr, nameEn]) => ({ nameAr, nameEn })) });
-  const JUBAIL = 1;
   await prisma.platformSetting.createMany({ data: SETTING_DEFS.map((d) => ({ key: d.key, value: d.default, description: d.description.en })) });
 
   // ---- administrator
-  const admin = await prisma.admin.create({ data: { ...ADMIN, passwordHash, preferredLanguage: "ar", createdAt: daysAgo(120) } });
-  adminId = admin.id;
+  const admin = await prisma.admin.create({ data: { ...ADMIN, passwordHash, preferredLanguage: "ar", createdAt: at(HISTORY_DAYS + 10, "09:00") } });
 
   // ---- kitchens, working hours, meals, packages
-  for (const [i, c] of COOKS.entries()) {
-    const logo = copyAsset(`logos/${c.slug}.jpg`, `public/logos/${c.slug}.jpg`);
-    const permit = copyAsset(`logos/${c.slug}.jpg`, `private/documents/cooks/${c.slug}-permit.jpg`);
+  for (const c of COOKS) {
     const created = await prisma.homeCook.create({
       data: {
         firstName: c.firstName,
@@ -262,29 +323,28 @@ async function main() {
         kitchenName: c.kitchenName,
         slug: c.slug,
         bio: c.bio,
-        logo,
-        cityId: JUBAIL,
+        logo: copyAsset(`logos/${c.slug}.jpg`, `public/logos/${c.slug}.jpg`),
+        cityId: CITY_ID[c.city],
         district: c.district,
         latitude: c.lat,
         longitude: c.lng,
         mapsLink: mapsLink({ lat: c.lat, lng: c.lng }),
-        permitDocument: permit,
+        permitDocument: copyAsset(SAMPLE_DOCUMENT, `private/documents/cooks/${c.slug}-permit.jpg`),
         approvalStatus: "approved",
-        approvedAt: daysAgo(90 - i * 5),
+        approvedAt: at(c.joined, "10:15"),
         dailyCapacity: c.dailyCapacity,
         autoAccept: c.autoAccept,
-        isOpenNow: c.isOpenNow,
-        openOverrideAt: c.isOpenNow ? null : hoursAgo(3),
+        isOpenNow: true,
         packageChangeHours: c.packageChangeHours,
-        createdAt: daysAgo(92 - i * 5),
+        notificationsSeenAt: NOW,
+        createdAt: at(c.joined + 2, "16:40"),
         workingHours: {
           create: [0, 1, 2, 3, 4, 5, 6].filter((w) => !c.closedWeekdays.includes(w)).map((weekday) => ({ weekday, openTime: c.open, closeTime: c.close })),
         },
       },
     });
-    const meals = new Map<string, { id: number; price: number }>();
-    for (const m of c.meals) {
-      const image = copyAsset(`meals/${m.photo}.jpg`, `public/meals/${m.photo}.jpg`);
+    const meals: MealRef[] = [];
+    for (const [j, m] of c.meals.entries()) {
       const row = await prisma.meal.create({
         data: {
           cookId: created.id,
@@ -292,19 +352,19 @@ async function main() {
           description: m.description,
           category: m.category,
           price: m.price,
-          image,
+          image: copyAsset(`meals/${m.photo}.jpg`, `public/meals/${m.photo}.jpg`),
           prepTimeMinutes: m.prep,
           allergens: m.allergens,
           isActive: true,
-          isAvailableToday: !m.unavailableToday,
-          unavailableOn: m.unavailableToday ? toDbDate(TODAY) : null,
+          isAvailableToday: true,
           days: m.weekdays ? { create: m.weekdays.map((weekday) => ({ weekday })) } : undefined,
         },
       });
-      meals.set(m.name, { id: row.id, price: m.price });
+      meals.push({ id: row.id, name: m.name, price: m.price, prep: m.prep, days: m.weekdays ?? [], weight: [9, 7, 5, 4, 3][j] ?? 3 });
     }
+    const packages: PackageRef[] = [];
     for (const p of c.packages) {
-      await prisma.package.create({
+      const row = await prisma.package.create({
         data: {
           cookId: created.id,
           name: p.name,
@@ -312,41 +372,13 @@ async function main() {
           mealsCount: p.mealsCount,
           price: p.price,
           validityDays: p.validityDays,
-          meals: { create: p.meals.map(([name, quantity]) => ({ mealId: meals.get(name)!.id, quantity })) },
+          meals: { create: p.meals.map(([name, quantity]) => ({ mealId: meals.find((m) => m.name === name)!.id, quantity })) },
         },
       });
+      packages.push({ id: row.id, name: p.name, price: p.price, mealsCount: p.mealsCount, validityDays: p.validityDays, meals: p.meals.map(([name]) => meals.find((m) => m.name === name)!) });
     }
-    cooks.set(c.slug, { id: created.id, slug: c.slug, lat: c.lat, lng: c.lng, autoAccept: c.autoAccept, closedWeekdays: c.closedWeekdays, meals });
+    cooks.push({ id: created.id, seed: c, meals, packages });
   }
-  // One-off calendar exceptions: a closed day and a day with a higher capacity.
-  await prisma.cookDay.createMany({
-    data: [
-      { cookId: cook("mazaq-khatoon").id, day: toDbDate(dayFromNow(9)), isClosed: true },
-      { cookId: cook("kabsat-albayt").id, day: toDbDate(dayFromNow(2)), capacityOverride: 30 },
-    ],
-  });
-  // A cook registered today, waiting for approval.
-  await prisma.homeCook.create({
-    data: {
-      firstName: PENDING_COOK.firstName,
-      lastName: PENDING_COOK.lastName,
-      email: PENDING_COOK.email,
-      phone: PENDING_COOK.phone,
-      passwordHash,
-      kitchenName: PENDING_COOK.kitchenName,
-      slug: PENDING_COOK.slug,
-      bio: PENDING_COOK.bio,
-      cityId: JUBAIL,
-      district: PENDING_COOK.district,
-      latitude: PENDING_COOK.lat,
-      longitude: PENDING_COOK.lng,
-      mapsLink: mapsLink({ lat: PENDING_COOK.lat, lng: PENDING_COOK.lng }),
-      permitDocument: copyAsset("logos/qutoof-wa-hala.jpg", `private/documents/cooks/${PENDING_COOK.slug}-permit.jpg`),
-      approvalStatus: "pending",
-      createdAt: hoursAgo(2),
-      workingHours: { create: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, openTime: "07:00", closeTime: "22:00" })) },
-    },
-  });
 
   // ---- customers and addresses
   for (const [i, c] of CUSTOMERS.entries()) {
@@ -360,12 +392,12 @@ async function main() {
         preferredLanguage: c.language,
         allergies: c.allergies,
         dietaryNotes: c.dietaryNotes,
-        notificationsSeenAt: i === 0 ? daysAgo(1) : null,
-        createdAt: daysAgo(60 - i * 6),
+        notificationsSeenAt: NOW,
+        createdAt: at(c.joined, hhmm(9 * 60 + ((i * 97) % 720))),
         addresses: {
           create: c.addresses.map((a) => ({
             label: a.label,
-            cityId: JUBAIL,
+            cityId: CITY_ID[c.city],
             district: a.district,
             streetDetails: a.street,
             latitude: a.lat,
@@ -377,15 +409,14 @@ async function main() {
       },
       include: { addresses: true },
     });
-    const addresses = new Map<string, AddressRef>();
-    for (const a of created.addresses) addresses.set(a.label, { id: a.id, lat: Number(a.latitude), lng: Number(a.longitude) });
-    const def = created.addresses.find((a) => a.isDefault) ?? created.addresses[0];
-    customers.set(c.key, { id: created.id, addresses, defaultAddress: { id: def.id, lat: Number(def.latitude), lng: Number(def.longitude) } });
+    const addresses = [...created.addresses].sort((a, b) => Number(b.isDefault) - Number(a.isDefault)).map((a) => ({ id: a.id, lat: Number(a.latitude), lng: Number(a.longitude) }));
+    customers.push({ id: created.id, seed: c, card: [weighted(CARDS, (x) => x[1])[0], String(1000 + ((i * 2671 + 913) % 9000))], addresses });
   }
 
-  // ---- drivers, documents and recent locations
-  for (const [i, d] of DRIVERS.entries()) {
-    const docs = ["id", "license", "registration"].map((kind) => copyAsset(`logos/${COOKS[i % COOKS.length].slug}.jpg`, `private/documents/drivers/${d.key}-${kind}.jpg`));
+  // ---- drivers, documents and last known position
+  for (const d of DRIVERS) {
+    const docs = ["id", "license", "registration"].map((kind) => copyAsset(SAMPLE_DOCUMENT, `private/documents/drivers/${d.key}-${kind}.jpg`));
+    const seenAt = minutesAgo(int(1, 6));
     const created = await prisma.driver.create({
       data: {
         firstName: d.firstName,
@@ -398,285 +429,22 @@ async function main() {
         idDocument: docs[0],
         licenseDocument: docs[1],
         vehicleRegistrationDocument: docs[2],
-        approvalStatus: d.approved ? "approved" : "pending",
-        approvedAt: d.approved ? daysAgo(80 - i * 4) : null,
+        approvalStatus: "approved",
+        approvedAt: at(d.joined, "11:00"),
         isAvailable: d.isAvailable,
-        lastLatitude: d.approved ? d.lat : null,
-        lastLongitude: d.approved ? d.lng : null,
-        lastLocationAt: d.approved ? minutesAgo(d.locationMinutesAgo) : null,
-        createdAt: d.approved ? daysAgo(82 - i * 4) : hoursAgo(5),
+        lastLatitude: d.lat,
+        lastLongitude: d.lng,
+        lastLocationAt: seenAt,
+        notificationsSeenAt: NOW,
+        createdAt: at(d.joined + 1, "20:10"),
       },
     });
-    drivers.set(d.key, { id: created.id, lat: d.lat, lng: d.lng, isAvailable: d.isAvailable && d.approved });
-    if (d.approved) {
-      await prisma.driverLocation.createMany({
-        data: [...d.trail.map(([min, lat, lng]) => ({ driverId: created.id, latitude: lat, longitude: lng, recordedAt: minutesAgo(min) })), { driverId: created.id, latitude: d.lat, longitude: d.lng, recordedAt: minutesAgo(d.locationMinutesAgo) }],
-      });
-    }
+    await prisma.driverLocation.create({ data: { driverId: created.id, latitude: d.lat, longitude: d.lng, recordedAt: seenAt } });
+    drivers.push({ id: created.id, seed: d });
   }
 
-  if (WITH_HISTORY) {
-  // ---- package purchases (D2 I.6)
-  const packages = await prisma.package.findMany({ include: { cook: { select: { slug: true } } } });
-  const pkg = (slug: string, name: string) => {
-    const p = packages.find((x) => x.cook.slug === slug && x.name === name);
-    if (!p) throw new Error(`unknown package ${name} of ${slug}`);
-    return { id: p.id, price: Number(p.price), mealsCount: p.mealsCount, validityDays: p.validityDays };
-  };
-
-  interface PurchaseSpec { customer: string; cook: string; pkg: string; fulfillment: "delivery" | "pickup"; purchasedDaysAgo: number; used: number; status: "active" | "completed" | "expired"; card: [string, string]; creditedAt: Date | null; expiryWarnedAt?: Date | null }
-  async function createPurchase(s: PurchaseSpec) {
-    const c = customer(s.customer);
-    const k = cook(s.cook);
-    const p = pkg(s.cook, s.pkg);
-    const purchasedAt = at(s.purchasedDaysAgo, "10:30");
-    const address = s.fulfillment === "delivery" ? c.defaultAddress : null;
-    const distanceKm = address ? round2(haversineKm({ lat: address.lat, lng: address.lng }, { lat: k.lat, lng: k.lng })) : null;
-    const feePerDelivery = address ? deliveryFeeFromSettings(distanceKm ?? 0, settings) : 0;
-    const deliveryAmountPrepaid = round2(feePerDelivery * p.mealsCount);
-    const commissionAmount = pct(p.price, COMMISSION_RATE);
-    const purchase = await prisma.packagePurchase.create({
-      data: {
-        packageId: p.id,
-        customerId: c.id,
-        addressId: address?.id ?? null,
-        fulfillmentType: s.fulfillment,
-        purchasedAt,
-        expiresAt: toDbDate(expiryDate(dayStr(s.purchasedDaysAgo), p.validityDays)),
-        totalMeals: p.mealsCount,
-        remainingMeals: p.mealsCount - s.used,
-        mealsAmount: p.price,
-        deliveryFeePerDelivery: feePerDelivery,
-        deliveryAmountPrepaid,
-        totalPaid: round2(p.price + deliveryAmountPrepaid),
-        commissionRate: COMMISSION_RATE,
-        commissionAmount,
-        distanceKm,
-        status: s.status,
-        cookCreditedAt: s.creditedAt,
-        expiryWarnedAt: s.expiryWarnedAt ?? null,
-        payment: {
-          create: { amount: round2(p.price + deliveryAmountPrepaid), method: "card", cardType: s.card[0], cardLast4: s.card[1], status: "paid", paidAt: plusMinutes(purchasedAt, 1), gatewayReference: `mock_pay_pkg_${s.customer}_${s.purchasedDaysAgo}`, createdAt: purchasedAt },
-        },
-      },
-    });
-    if (s.creditedAt) {
-      await prisma.walletTransaction.create({
-        data: { cookId: k.id, type: "package_credit", amount: packageCreditAmount(p.price, commissionAmount), purchaseId: purchase.id, description: `صافي باقة «${s.pkg}» (الشراء #${purchase.id}) بعد عمولة المنصة`, createdAt: s.creditedAt },
-      });
-    }
-    return { id: purchase.id, feePerDelivery };
-  }
-
-  // Ahmed's active lunch package with Mazaq Khatoon (D3 calendar screen: 7 meals left of 10).
-  // cookCreditedAt = acceptance of the first booking: the evening before the first
-  // booked day for auto-accept cooks, the morning of that day for the others.
-  const p1 = await createPurchase({ customer: "ahmed", cook: "mazaq-khatoon", pkg: "باقة الغداء", fulfillment: "delivery", purchasedDaysAgo: 6, used: 3, status: "active", card: ["mada", "4417"], creditedAt: at(6, "18:01") });
-  const p2 = await createPurchase({ customer: "noura", cook: "kabsat-albayt", pkg: "باقة الأسبوع", fulfillment: "pickup", purchasedDaysAgo: 3, used: 1, status: "active", card: ["visa", "7315"], creditedAt: at(3, "18:01") });
-  const p3 = await createPurchase({ customer: "reem", cook: "masoub-aseel", pkg: "باقة الفطور", fulfillment: "pickup", purchasedDaysAgo: 40, used: 8, status: "completed", card: ["visa", "6140"], creditedAt: at(40, "18:01") });
-  const p4 = await createPurchase({ customer: "sultan", cook: "hijaziyat-alomda", pkg: "باقة الشهر", fulfillment: "delivery", purchasedDaysAgo: 75, used: 3, status: "expired", card: ["mada", "5208"], creditedAt: at(72, "08:30"), expiryWarnedAt: at(18, "00:10") });
-
-  // ---- orders, oldest first so the ids follow the time line
-  const specs: OrderSpec[] = [];
-  const W_LUNCH = WINDOWS[1];
-  const W_DINNER = WINDOWS[2];
-  const W_BREAKFAST = WINDOWS[0];
-
-  function deliveredTimes(placedAt: Date, fulfillment: "delivery" | "pickup") {
-    return {
-      acceptedAt: plusMinutes(placedAt, 4),
-      readyAt: plusMinutes(placedAt, 35),
-      pickedUpAt: fulfillment === "delivery" ? plusMinutes(placedAt, 45) : undefined,
-      deliveredAt: plusMinutes(placedAt, fulfillment === "delivery" ? 65 : 50),
-    };
-  }
-  function scheduledTimes(date: string, w: DeliveryWindow, fulfillment: "delivery" | "pickup", autoAccept: boolean) {
-    const placed = new Date(atDate(date, "18:00").getTime() - 24 * 3_600_000); // the evening before
-    return {
-      placedAt: placed,
-      acceptedAt: autoAccept ? plusMinutes(placed, 1) : atDate(date, "08:30"),
-      readyAt: atDate(date, shiftHhmm(w.start, -20)),
-      pickedUpAt: fulfillment === "delivery" ? atDate(date, shiftHhmm(w.start, -10)) : undefined,
-      deliveredAt: atDate(date, shiftHhmm(w.start, 25)),
-    };
-  }
-
-  // Package orders of the expired and completed purchases (old), then the month of deliveries.
-  specs.push({ customer: "sultan", cook: "hijaziyat-alomda", type: "package", purchaseId: p4.id, packageFee: p4.feePerDelivery, fulfillment: "delivery", items: [["سليق", 1]], status: "delivered", driver: "majed", scheduledDate: dayStr(72), window: W_LUNCH, ...scheduledTimes(dayStr(72), W_LUNCH, "delivery", false) });
-  specs.push({ customer: "sultan", cook: "hijaziyat-alomda", type: "package", purchaseId: p4.id, packageFee: p4.feePerDelivery, fulfillment: "delivery", items: [["كبسة دجاج", 1]], status: "delivered", driver: "khalid", scheduledDate: dayStr(68), window: W_LUNCH, ...scheduledTimes(dayStr(68), W_LUNCH, "delivery", false), rating: { cook: 4, driver: 5 } });
-  specs.push({ customer: "sultan", cook: "hijaziyat-alomda", type: "package", purchaseId: p4.id, packageFee: p4.feePerDelivery, fulfillment: "delivery", items: [["سليق", 1]], status: "delivered", driver: "saad", scheduledDate: dayStr(61), window: W_LUNCH, ...scheduledTimes(dayStr(61), W_LUNCH, "delivery", false) });
-  for (const dBack of [39, 36, 33, 30, 27, 24, 21, 18]) {
-    specs.push({ customer: "reem", cook: "masoub-aseel", type: "package", purchaseId: p3.id, fulfillment: "pickup", items: [["معصوب", 1]], status: "delivered", scheduledDate: dayStr(dBack), window: W_BREAKFAST, ...scheduledTimes(dayStr(dBack), W_BREAKFAST, "pickup", true), rating: dBack === 30 ? { cook: 5, cookComment: "معصوب أصيل فعلاً." } : undefined });
-  }
-
-  for (const d of DELIVERED) {
-    const k = cook(d.cook);
-    if (d.scheduled) {
-      const date = d.scheduled.date ?? (d.scheduled.weekday !== undefined ? lastWeekday(d.scheduled.weekday, 3) : dayStr(d.d ?? 17));
-      const w = WINDOWS[d.scheduled.window];
-      specs.push({ customer: d.customer, cook: d.cook, type: "scheduled", fulfillment: d.fulfillment, items: d.items, pay: d.pay, card: d.card, status: "delivered", driver: d.driver, scheduledDate: date, window: w, notes: d.notes, rating: d.rating, ...scheduledTimes(date, w, d.fulfillment, k.autoAccept) });
-    } else {
-      // Never place a past order on a weekday the kitchen does not work.
-      let dBack = d.d ?? 0;
-      while (d.ago === undefined && k.closedWeekdays.includes(weekdayOf(dayStr(dBack)))) dBack++;
-      const placedAt = d.ago !== undefined ? minutesAgo(d.ago) : at(dBack, d.t!);
-      specs.push({ customer: d.customer, cook: d.cook, type: "instant", fulfillment: d.fulfillment, items: d.items, pay: d.pay, card: d.card, status: "delivered", driver: d.driver, notes: d.notes, rating: d.rating, placedAt, ...deliveredTimes(placedAt, d.fulfillment) });
-    }
-  }
-
-  // Ahmed's lunch package: two delivered bookings and one booked day ahead (D3 calendar).
-  specs.push({ customer: "ahmed", cook: "mazaq-khatoon", type: "package", purchaseId: p1.id, packageFee: p1.feePerDelivery, fulfillment: "delivery", items: [["كبسة دجاج", 1]], status: "delivered", driver: "khalid", scheduledDate: dayStr(5), window: W_LUNCH, ...scheduledTimes(dayStr(5), W_LUNCH, "delivery", true), rating: { cook: 5, cookComment: "الكبسة لذيذة والكمية ممتازة.", driver: 5 } });
-  specs.push({ customer: "ahmed", cook: "mazaq-khatoon", type: "package", purchaseId: p1.id, packageFee: p1.feePerDelivery, fulfillment: "delivery", items: [["جريش باللبن", 1]], status: "delivered", driver: "fahad", scheduledDate: dayStr(2), window: W_LUNCH, ...scheduledTimes(dayStr(2), W_LUNCH, "delivery", true), rating: { cook: 4, cookComment: "الجريش ممتاز.", driver: 4 } });
-  // Noura's weekly package: one meal collected.
-  specs.push({ customer: "noura", cook: "kabsat-albayt", type: "package", purchaseId: p2.id, fulfillment: "pickup", items: [["كبسة لحم", 1]], status: "delivered", scheduledDate: dayStr(2), window: W_LUNCH, ...scheduledTimes(dayStr(2), W_LUNCH, "pickup", true), rating: { cook: 5 } });
-
-  // Rejected and cancelled orders.
-  specs.push({ customer: "reem", cook: "zawq-hanan", type: "instant", fulfillment: "delivery", items: [["مشاوي", 1], ["سمبوسة", 1]], pay: "card", card: ["visa", "6140"], status: "rejected", placedAt: at(9, "19:05"), cancelledAt: at(9, "19:20"), cancelReason: "الأسرة ممتلئة اليوم ولا تستطيع تحضير طلبات إضافية." });
-  specs.push({ customer: "sultan", cook: "areekat-aldeera", type: "instant", fulfillment: "pickup", items: [["كبسة دجاج", 2]], pay: "cash", status: "rejected", placedAt: at(4, "12:50"), cancelledAt: at(4, "13:02"), cancelReason: "نفد الدجاج لهذا اليوم." });
-  specs.push({ customer: "noura", cook: "masoub-aseel", type: "instant", fulfillment: "pickup", items: [["معصوب", 2]], pay: "cash", status: "cancelled", placedAt: at(12, "08:40"), cancelledAt: at(12, "08:47"), cancelReason: "تغيّرت خططي هذا الصباح." });
-  specs.push({ customer: "abdullah", cook: "qutoof-wa-hala", type: "instant", fulfillment: "delivery", items: [["لقيمات", 2], ["سمبوسة", 1]], pay: "card", card: ["visa", "9931"], status: "cancelled", placedAt: at(2, "13:20"), cancelledAt: at(2, "13:26"), cancelReason: "طلبت بالخطأ من عنوان قديم." });
-
-  const created: { spec: OrderSpec; id: number; paymentId: number | null; totalAmount: number; items: { id?: number; name: string; lineTotal: number }[] }[] = [];
-  for (const spec of specs.sort((a, b) => a.placedAt.getTime() - b.placedAt.getTime())) {
-    const r = await createOrder(spec);
-    created.push({ spec, id: r.id, paymentId: r.paymentId, totalAmount: r.totalAmount, items: r.items });
-  }
-  const find = (pred: (s: OrderSpec) => boolean) => {
-    const f = created.find((x) => pred(x.spec));
-    if (!f) throw new Error("seed order not found");
-    return f;
-  };
-
-  // ---- today's live orders (ids come last so they look the newest)
-  // Scheduled for tomorrow: two Mazaq Khatoon lunch deliveries claimed one by one by Khalid (no
-  // trips in ERD v2), and one Kabsat Albayt dinner still unclaimed.
-  const tomorrow = dayFromNow(1);
-  await createOrder({ customer: "noura", cook: "mazaq-khatoon", type: "scheduled", fulfillment: "delivery", items: [["كبسة دجاج", 2], ["فتوش", 1]], pay: "card", card: ["mada", "7315"], status: "preparing", placedAt: minutesAgo(180), acceptedAt: minutesAgo(179), driver: "khalid", scheduledDate: tomorrow, window: W_LUNCH });
-  await createOrder({ customer: "reem", cook: "mazaq-khatoon", type: "scheduled", fulfillment: "delivery", items: [["دجاج مشوي", 1], ["جريش باللبن", 1]], pay: "cash", status: "preparing", placedAt: minutesAgo(150), acceptedAt: minutesAgo(149), driver: "khalid", scheduledDate: tomorrow, window: W_LUNCH, notes: "بدون بصل" });
-  await createOrder({ customer: "abdullah", cook: "kabsat-albayt", type: "scheduled", fulfillment: "delivery", items: [["كبسة لحم", 1], ["كنافة", 1]], pay: "card", card: ["visa", "9931"], status: "preparing", placedAt: minutesAgo(120), acceptedAt: minutesAgo(119), scheduledDate: tomorrow, window: W_DINNER });
-
-  // Ahmed's booked package day ahead (next Sunday or Thursday: مندي لحم days), accepted by the cook.
-  const bookedDay = nextWeekday([0, 4], 2);
-  await createOrder({ customer: "ahmed", cook: "mazaq-khatoon", type: "package", purchaseId: p1.id, packageFee: p1.feePerDelivery, fulfillment: "delivery", items: [["مندي لحم", 1]], status: "preparing", placedAt: minutesAgo(50), acceptedAt: minutesAgo(49), scheduledDate: bookedDay, window: W_LUNCH, notes: "أقل حرارة لو سمحتم، وبدون زبيب." });
-
-  // On the way (D3 screens 4-5 / 4-6): Kabsat Albayt -> Ahmed, driver Khalid, PIN 4821, 95.00 SAR.
-  const onTheWay = await createOrder({ customer: "ahmed", cook: "kabsat-albayt", type: "instant", fulfillment: "delivery", items: [["كبسة دجاج", 2], ["فتوش", 1]], pay: "card", card: ["visa", "4417"], status: "on_the_way", placedAt: minutesAgo(45), acceptedAt: minutesAgo(44), readyAt: minutesAgo(12), pickedUpAt: minutesAgo(8), driver: "khalid", pin: "4821", dispatchState: "assigned", dispatchCycles: 1, notes: "أقل حرارة لو سمحتم، وبدون زبيب." });
-  const onTheWay2 = await createOrder({ customer: "noura", cook: "kabsa-hasawiya", type: "instant", fulfillment: "delivery", items: [["الكبسة الحساوية", 1], ["فتوش", 1]], pay: "cash", status: "on_the_way", placedAt: minutesAgo(52), acceptedAt: minutesAgo(48), readyAt: minutesAgo(10), pickedUpAt: minutesAgo(6), driver: "saad", dispatchState: "assigned", dispatchCycles: 1 });
-  // Location rows of the two drivers on the road are linked to their orders.
-  await prisma.driverLocation.updateMany({ where: { driverId: driver("khalid"), recordedAt: { gte: minutesAgo(9) } }, data: { orderId: onTheWay.id } });
-  await prisma.driverLocation.updateMany({ where: { driverId: driver("saad"), recordedAt: { gte: minutesAgo(7) } }, data: { orderId: onTheWay2.id } });
-
-  // Ready: one pickup waiting for the customer, one delivery waiting for the assigned driver.
-  await createOrder({ customer: "sultan", cook: "hijaziyat-alomda", type: "instant", fulfillment: "pickup", items: [["سليق", 1], ["سمبوسة", 1]], pay: "card", card: ["mada", "5208"], status: "ready", placedAt: minutesAgo(40), acceptedAt: minutesAgo(36), readyAt: minutesAgo(5) });
-  const readyDelivery = await createOrder({ customer: "abdullah", cook: "kabsat-albayt", type: "instant", fulfillment: "delivery", items: [["مندي دجاج", 1], ["جريش", 1]], pay: "cash", status: "ready", placedAt: minutesAgo(38), acceptedAt: minutesAgo(37), readyAt: minutesAgo(3), driver: "majed", dispatchState: "assigned", dispatchCycles: 1 });
-  await prisma.deliveryOffer.createMany({
-    data: [
-      { orderId: readyDelivery.id, driverId: driver("majed"), waveNumber: 1, cycle: 1, offeredAt: minutesAgo(36), expiresAt: minutesAgo(35), response: "accepted", respondedAt: minutesAgo(35.6) },
-      { orderId: readyDelivery.id, driverId: driver("khalid"), waveNumber: 1, cycle: 1, offeredAt: minutesAgo(36), expiresAt: minutesAgo(35), response: "rejected", respondedAt: minutesAgo(35.8) },
-      { orderId: readyDelivery.id, driverId: driver("saad"), waveNumber: 1, cycle: 1, offeredAt: minutesAgo(36), expiresAt: minutesAgo(35), response: "expired", respondedAt: null },
-    ],
-  });
-
-  // Preparing: one with a driver assigned, one waving to the nearest available drivers (D2 I.5 step 8).
-  const preparingAssigned = await createOrder({ customer: "reem", cook: "kabsa-hasawiya", type: "instant", fulfillment: "delivery", items: [["مندي لحم", 1], ["جريش", 1]], pay: "cash", status: "preparing", placedAt: minutesAgo(30), acceptedAt: minutesAgo(26), driver: "fahad", dispatchState: "assigned", dispatchCycles: 1 });
-  await prisma.deliveryOffer.createMany({
-    data: [
-      { orderId: preparingAssigned.id, driverId: driver("fahad"), waveNumber: 1, cycle: 1, offeredAt: minutesAgo(26), expiresAt: minutesAgo(25), response: "accepted", respondedAt: minutesAgo(25.5) },
-      { orderId: preparingAssigned.id, driverId: driver("saad"), waveNumber: 1, cycle: 1, offeredAt: minutesAgo(26), expiresAt: minutesAgo(25), response: "expired", respondedAt: null },
-      { orderId: preparingAssigned.id, driverId: driver("khalid"), waveNumber: 1, cycle: 1, offeredAt: minutesAgo(26), expiresAt: minutesAgo(25), response: "expired", respondedAt: null },
-    ],
-  });
-  const waving = await createOrder({ customer: "noura", cook: "mazaq-khatoon", type: "instant", fulfillment: "delivery", items: [["كبسة دجاج", 1], ["دجاج مشوي", 1]], pay: "card", card: ["mada", "7315"], status: "preparing", placedAt: minutesAgo(25), acceptedAt: minutesAgo(24), dispatchState: "waving", dispatchCycles: 1 });
-  const khatoon = cook("mazaq-khatoon");
-  const wave = selectWave({
-    pickup: { lat: khatoon.lat, lng: khatoon.lng },
-    // The offer rules need the driver facts; the seeded available drivers were located minutes ago
-    candidates: [...drivers.values()].filter((d) => d.isAvailable).map((d) => ({ driverId: d.id, approved: true, active: true, available: true, location: { lat: d.lat, lng: d.lng }, locationAt: new Date(), activeDeliveries: 0 })),
-    alreadyOffered: new Set(),
-    excluded: new Set(),
-    rules: { radiusKm: num(settings, "driver_offer_radius_km"), freshnessMinutes: num(settings, "location_freshness_minutes"), maxActiveDeliveries: num(settings, "max_active_deliveries_per_driver") },
-    now: new Date(),
-    waveSize: WAVE_SIZE,
-  });
-  const offeredAt = secondsFromNow(-10);
-  await prisma.deliveryOffer.createMany({
-    data: wave.driverIds.map((driverId) => ({ orderId: waving.id, driverId, waveNumber: 1, cycle: 1, offeredAt, expiresAt: offerExpiry(offeredAt, OFFER_TIMEOUT_S), response: "pending" as const })),
-  });
-
-  // Pending: one card order already paid, one cash order; the older one passed the prompt delay.
-  await createOrder({ customer: "ahmed", cook: "kabsa-hasawiya", type: "instant", fulfillment: "delivery", items: [["مشاوي مشكلة", 1], ["فتوش", 1]], pay: "card", card: ["visa", "4417"], status: "pending", placedAt: minutesAgo(3) });
-  await createOrder({ customer: "abdullah", cook: "hijaziyat-alomda", type: "instant", fulfillment: "pickup", items: [["كبسة دجاج", 1], ["سمبوسة", 1]], pay: "cash", status: "pending", placedAt: minutesAgo(6), pendingPromptAt: minutesAgo(1) });
-
-  // ---- refunds (created pending, approved by the administrator)
-  const rejectedCard = find((s) => s.status === "rejected" && s.pay === "card");
-  const cancelledCard = find((s) => s.status === "cancelled" && s.pay === "card");
-  const coldFattoush = find((s) => s.status === "delivered" && s.customer === "reem" && s.cook === "mazaq-khatoon" && s.rating?.cook === 3);
-  const coldItem = await prisma.orderItem.findFirstOrThrow({ where: { orderId: coldFattoush.id, meal: { name: "فتوش" } } });
-
-  const refundOk = await prisma.refund.create({
-    data: { paymentId: rejectedCard.paymentId!, amount: rejectedCard.totalAmount, reason: "رفضت الأسرة الطلب بعد الدفع بالبطاقة.", status: "succeeded", gatewayReference: "mockref_7f3a21c9", requestedAt: rejectedCard.spec.cancelledAt!, processedAt: plusMinutes(rejectedCard.spec.cancelledAt!, 130), adminId },
-  });
-  await prisma.payment.update({ where: { id: rejectedCard.paymentId! }, data: { status: "refunded" } });
-  await prisma.refund.create({
-    data: { paymentId: cancelledCard.paymentId!, amount: cancelledCard.totalAmount, reason: "ألغى العميل الطلب قبل قبول الأسرة.", status: "pending", requestedAt: cancelledCard.spec.cancelledAt!, adminId: null },
-  });
-  await prisma.refund.create({
-    data: { paymentId: coldFattoush.paymentId!, orderItemId: coldItem.id, amount: Number(coldItem.lineTotal), reason: "وصلت باردة", status: "failed", requestedAt: plusMinutes(coldFattoush.spec.deliveredAt!, 120), processedAt: plusMinutes(coldFattoush.spec.deliveredAt!, 1500), adminId, failureReason: "gateway_declined: card no longer valid" },
-  });
-
-  // ---- payouts, compensation and a manual adjustment (D2 I.8, D3 settlement screen)
-  await prisma.walletTransaction.createMany({
-    data: [
-      { cookId: khatoon.id, type: "payout", amount: -320, transferReference: "TRF-2026-1031-01", description: "تحويل بنكي للفترة السابقة", createdAt: at(8, "14:00"), adminId },
-      { driverId: driver("khalid"), type: "payout", amount: -57.4, transferReference: "TRF-2026-1031-02", description: "تحويل بنكي للفترة السابقة", createdAt: at(8, "14:05"), adminId },
-      { cookId: cook("zawq-hanan").id, type: "compensation", amount: -10, refundId: refundOk.id, orderId: rejectedCard.id, description: "تعويض العميل عن طلب مرفوض بعد الدفع", createdAt: plusMinutes(rejectedCard.spec.cancelledAt!, 135), adminId },
-      { driverId: driver("fahad"), type: "adjustment", amount: 15, description: "تعويض وقود عن طلب أعيد توجيهه إلى عنوان آخر", createdAt: at(5, "16:30"), adminId },
-    ],
-  });
-
-  // ---- featured placements (D2 I.11)
-  const featuredPaid = await prisma.payment.create({ data: { amount: 40, method: "card", cardType: "mada", cardLast4: "2210", status: "paid", paidAt: at(5, "09:02"), gatewayReference: "mock_pay_featured_01", createdAt: at(5, "09:00") } });
-  const featuredOld = await prisma.payment.create({ data: { amount: 80, method: "card", cardType: "visa", cardLast4: "8841", status: "paid", paidAt: at(30, "11:02"), gatewayReference: "mock_pay_featured_02", createdAt: at(30, "11:00") } });
-  // A free ad created by the administrator: a cash payment of 0, already paid.
-  const featuredFree = await prisma.payment.create({ data: { amount: 0, method: "cash", status: "paid", paidAt: at(3, "10:00"), createdAt: at(3, "10:00") } });
-  const featuredPending = await prisma.payment.create({ data: { amount: 40, method: "card", status: "pending", createdAt: minutesAgo(4) } });
-  await prisma.featuredSubscription.createMany({
-    data: [
-      { cookId: khatoon.id, startDate: toDbDate(dayStr(5)), endDate: toDbDate(dayFromNow(2)), amount: 40, status: "active", paymentId: featuredPaid.id, createdAt: at(5, "09:00") },
-      { cookId: cook("kabsat-albayt").id, startDate: toDbDate(dayStr(30)), endDate: toDbDate(dayStr(16)), amount: 80, status: "expired", paymentId: featuredOld.id, createdAt: at(30, "11:00") },
-      { cookId: cook("zawq-hanan").id, startDate: toDbDate(dayStr(3)), endDate: toDbDate(dayFromNow(3)), amount: 0, status: "active", paymentId: featuredFree.id, createdAt: at(3, "10:00") },
-      { cookId: cook("areekat-aldeera").id, startDate: toDbDate(TODAY), endDate: toDbDate(dayFromNow(7)), amount: 40, status: "pending", paymentId: featuredPending.id, createdAt: minutesAgo(4) },
-    ],
-  });
-
-  // ---- chats: customer <-> cook any time; customer <-> driver inside the order
-  const ahmed = customer("ahmed");
-  await prisma.message.createMany({
-    data: COOK_THREAD.map(([min, sender, body, read]) => ({ customerId: ahmed.id, cookId: khatoon.id, senderRole: sender, body, sentAt: minutesAgo(min), isRead: read })),
-  });
-  await prisma.message.createMany({
-    data: DRIVER_THREAD.map(([min, sender, body, read]) => ({ customerId: ahmed.id, driverId: driver("khalid"), orderId: onTheWay.id, senderRole: sender, body, sentAt: minutesAgo(min), isRead: read })),
-  });
-
-  // ---- average ratings
-  const sideRatings = await prisma.rating.findMany({ select: { ratedSide: true, stars: true, order: { select: { cookId: true, driverId: true } } } });
-  const sums = new Map<string, { sum: number; n: number }>();
-  for (const r of sideRatings) {
-    const key = r.ratedSide === "cook" ? `cook:${r.order.cookId}` : `driver:${r.order.driverId}`;
-    const e = sums.get(key) ?? { sum: 0, n: 0 };
-    e.sum += r.stars;
-    e.n++;
-    sums.set(key, e);
-  }
-  for (const [key, e] of sums) {
-    const [side, id] = key.split(":");
-    const avg = round2(e.sum / e.n);
-    if (side === "cook") await prisma.homeCook.update({ where: { id: Number(id) }, data: { avgRating: avg } });
-    else await prisma.driver.update({ where: { id: Number(id) }, data: { avgRating: avg } });
-  }
-
-  console.log(`\nLive demo: order #${onTheWay.id} is on the way (PIN 4821); order #${waving.id} is waving to ${wave.driverIds.length} drivers until ${offerExpiry(offeredAt, OFFER_TIMEOUT_S).toISOString()}; package day booked for ${bookedDay}; scheduled deliveries claimed by Khalid for ${tomorrow}.`);
-  } else console.log("Clean start: accounts, kitchens, meals and packages only (no orders, payments or wallet entries).");
+  if (WITH_HISTORY) await loadHistory(admin.id);
+  else console.log("Clean start: accounts, kitchens, meals and packages only (no orders, payments or wallet entries).");
 
   // ---- summary
   const counts: Record<string, number> = {
@@ -684,21 +452,15 @@ async function main() {
     platform_setting: await prisma.platformSetting.count(),
     admin: await prisma.admin.count(),
     home_cook: await prisma.homeCook.count(),
-    cook_working_hours: await prisma.cookWorkingHours.count(),
-    cook_day: await prisma.cookDay.count(),
     meal: await prisma.meal.count(),
-    meal_day: await prisma.mealDay.count(),
     package: await prisma.package.count(),
-    package_meal: await prisma.packageMeal.count(),
     customer: await prisma.customer.count(),
     address: await prisma.address.count(),
     driver: await prisma.driver.count(),
-    driver_location: await prisma.driverLocation.count(),
     package_purchase: await prisma.packagePurchase.count(),
     order: await prisma.order.count(),
     order_item: await prisma.orderItem.count(),
     payment: await prisma.payment.count(),
-    refund: await prisma.refund.count(),
     wallet_transaction: await prisma.walletTransaction.count(),
     featured_subscription: await prisma.featuredSubscription.count(),
     delivery_offer: await prisma.deliveryOffer.count(),
@@ -712,10 +474,205 @@ async function main() {
   console.log("Orders by status:", byStatus.map((s) => `${s.status}=${s._count._all}`).join("  "));
   console.log(`\nDemo accounts (password for every account: ${PASSWORD})`);
   console.log(`  admin     ${ADMIN.email}`);
-  for (const c of COOKS) console.log(`  cook      ${c.email.padEnd(30)} ${c.kitchenName}`);
-  console.log(`  cook      ${PENDING_COOK.email.padEnd(30)} ${PENDING_COOK.kitchenName} (pending approval)`);
-  for (const c of CUSTOMERS) console.log(`  customer  ${c.email.padEnd(30)} ${c.firstName} ${c.lastName}`);
-  for (const d of DRIVERS) console.log(`  driver    ${d.email.padEnd(30)} ${d.firstName} ${d.lastName}${d.approved ? "" : " (pending approval)"}`);
+  for (const c of COOKS) console.log(`  cook      ${c.email.padEnd(30)} ${c.kitchenName} (${c.city})`);
+  for (const c of CUSTOMERS) console.log(`  customer  ${c.email.padEnd(30)} ${c.firstName} ${c.lastName} (${c.city})`);
+  for (const d of DRIVERS) console.log(`  driver    ${d.email.padEnd(30)} ${d.firstName} ${d.lastName} (${d.city})`);
+}
+
+async function loadHistory(adminId: number) {
+  const pkg = planPurchases();
+  const orders = [...pkg.orders, ...planOrders()].sort((a, b) => a.placedAt.getTime() - b.placedAt.getTime());
+  /** every wallet entry, kept to work out the balance at each weekly transfer */
+  const ledger: { party: "cook" | "driver"; id: number; amount: number; at: Date }[] = [];
+
+  // ---- package purchases, oldest first so the numbers follow the time line
+  for (const p of pkg.purchases.sort((a, b) => a.purchasedAt.getTime() - b.purchasedAt.getTime())) {
+    const prepaid = round2(p.fee * p.pkg.mealsCount);
+    const commission = pct(p.pkg.price, COMMISSION_RATE);
+    const row = await prisma.packagePurchase.create({
+      data: {
+        packageId: p.pkg.id,
+        customerId: p.customer.id,
+        addressId: p.address?.id ?? null,
+        fulfillmentType: p.address ? "delivery" : "pickup",
+        purchasedAt: p.purchasedAt,
+        expiresAt: toDbDate(p.expires),
+        totalMeals: p.pkg.mealsCount,
+        remainingMeals: 0,
+        mealsAmount: p.pkg.price,
+        deliveryFeePerDelivery: p.fee,
+        deliveryAmountPrepaid: prepaid,
+        totalPaid: round2(p.pkg.price + prepaid),
+        commissionRate: COMMISSION_RATE,
+        commissionAmount: commission,
+        distanceKm: p.distanceKm,
+        status: "completed",
+        cookCreditedAt: p.creditedAt,
+        payment: {
+          create: { amount: round2(p.pkg.price + prepaid), method: "card", cardType: p.customer.card[0], cardLast4: p.customer.card[1], status: "paid", paidAt: plusMinutes(p.purchasedAt, 1), createdAt: p.purchasedAt },
+        },
+      },
+    });
+    p.id = row.id;
+    await prisma.payment.updateMany({ where: { purchaseId: row.id }, data: { gatewayReference: `mock_pay_pkg_${String(row.id).padStart(4, "0")}` } });
+    const credit = packageCreditAmount(p.pkg.price, commission);
+    await prisma.walletTransaction.create({ data: { cookId: p.cook.id, type: "package_credit", amount: credit, purchaseId: row.id, description: `package purchase #${row.id}`, createdAt: p.creditedAt } });
+    ledger.push({ party: "cook", id: p.cook.id, amount: credit, at: p.creditedAt });
+  }
+
+  // ---- orders, oldest first
+  for (const [n, o] of orders.entries()) {
+    const lines = o.items.map((i) => ({ mealId: i.meal.id, quantity: i.qty, unitPrice: i.meal.price, lineTotal: round2(i.meal.price * i.qty) }));
+    const subtotal = round2(lines.reduce((s, l) => s + l.lineTotal, 0));
+    const isPackage = o.type === "package";
+    // A package order is prepaid: its fee was frozen in the purchase and it has no commission of its own.
+    const commissionRate = isPackage ? 0 : COMMISSION_RATE;
+    const commissionAmount = isPackage ? 0 : pct(subtotal, COMMISSION_RATE);
+    const totalAmount = round2(subtotal + o.fee);
+    const cash = o.pay === "cash";
+    const order = await prisma.order.create({
+      data: {
+        customerId: o.customer.id,
+        cookId: o.cook.id,
+        orderType: o.type,
+        purchaseId: o.purchase?.id ?? null,
+        fulfillmentType: o.address ? "delivery" : "pickup",
+        addressId: o.address?.id ?? null,
+        scheduledDate: o.window ? toDbDate(o.date) : null,
+        windowStart: o.window?.start ?? null,
+        windowEnd: o.window?.end ?? null,
+        status: "delivered",
+        subtotal,
+        deliveryFee: o.fee,
+        commissionRate,
+        commissionAmount,
+        totalAmount,
+        distanceKm: o.distanceKm,
+        deliveryPin: demoPin(n + 1),
+        cashCollected: cash ? totalAmount : null,
+        driverId: o.driver?.id ?? null,
+        placedAt: o.placedAt,
+        acceptedAt: o.acceptedAt,
+        readyAt: o.readyAt,
+        pickedUpAt: o.pickedUpAt,
+        deliveredAt: o.deliveredAt,
+        dispatchState: o.driver ? "assigned" : null,
+        dispatchCycles: o.driver ? 1 : 0,
+        items: { create: lines },
+      },
+    });
+    if (o.pay) {
+      await prisma.payment.create({
+        data: {
+          orderId: order.id,
+          amount: totalAmount,
+          method: o.pay,
+          cardType: cash ? null : o.customer.card[0],
+          cardLast4: cash ? null : o.customer.card[1],
+          status: "paid",
+          paidAt: cash ? o.deliveredAt : plusMinutes(o.placedAt, 1),
+          gatewayReference: cash ? null : `mock_pay_${String(order.id).padStart(6, "0")}`,
+          createdAt: o.placedAt,
+        },
+      });
+    }
+    // Wallet entries exactly as the delivery service records them.
+    const drafts = transactionsForDelivery({
+      orderType: o.type,
+      fulfillmentType: o.address ? "delivery" : "pickup",
+      paymentMethod: o.pay ?? "card",
+      subtotal,
+      commissionAmount,
+      deliveryFee: o.fee,
+      cashCollected: cash ? totalAmount : 0,
+      driverShareRate: DRIVER_SHARE_RATE,
+      hasDriver: !!o.driver,
+    });
+    if (drafts.length) {
+      await prisma.walletTransaction.createMany({
+        data: drafts.map((t) => ({ cookId: t.party === "cook" ? o.cook.id : null, driverId: t.party === "driver" ? o.driver!.id : null, type: t.type, amount: t.amount, orderId: order.id, description: `order #${order.id}`, createdAt: o.deliveredAt })),
+      });
+      for (const t of drafts) ledger.push({ party: t.party, id: t.party === "cook" ? o.cook.id : o.driver!.id, amount: t.amount, at: o.deliveredAt });
+    }
+    if (o.offers.length) {
+      await prisma.deliveryOffer.createMany({
+        data: o.offers.map((f) => ({ orderId: order.id, driverId: f.driver.id, waveNumber: 1, cycle: 1, offeredAt: f.offeredAt, expiresAt: plusMinutes(f.offeredAt, 1), response: f.response, respondedAt: f.respondedAt })),
+      });
+    }
+    if (o.rating) {
+      const r = o.rating;
+      const rows: Prisma.RatingCreateManyInput[] = [{ orderId: order.id, ratedSide: "cook", stars: r.cook, comment: r.cookComment, createdAt: r.at }];
+      if (r.driver) rows.push({ orderId: order.id, ratedSide: "driver", stars: r.driver, comment: r.driverComment, createdAt: r.at });
+      await prisma.rating.createMany({ data: rows });
+    }
+  }
+
+  // ---- featured ads: older ones that ended, and three running now (all paid)
+  let featured = 0;
+  const adCook = new Set<number>();
+  async function addAd(k: CookRef, start: number, weeks: number, status: "active" | "expired") {
+    const createdAt = at(start, hhmm(int(9 * 60, 20 * 60)));
+    const amount = round2(FEATURED_WEEK * weeks);
+    const payment = await prisma.payment.create({ data: { amount, method: "card", cardType: pick(["mada", "visa"]), cardLast4: String(int(1000, 9999)), status: "paid", paidAt: plusMinutes(createdAt, 2), gatewayReference: `mock_pay_featured_${String(++featured).padStart(2, "0")}`, createdAt } });
+    await prisma.featuredSubscription.create({ data: { cookId: k.id, startDate: toDbDate(dayStr(start)), endDate: toDbDate(addDays(dayStr(start), weeks * 7)), amount, status, paymentId: payment.id, createdAt } });
+  }
+  for (let i = 0; i < 10; i++) {
+    const k = weighted(cooks, (x) => x.seed.weight);
+    const weeks = pick([1, 1, 2]);
+    const latest = Math.min(k.seed.joined - 2, HISTORY_DAYS - 10);
+    if (latest < weeks * 7 + 4) continue;
+    await addAd(k, int(weeks * 7 + 4, latest), weeks, "expired");
+  }
+  while (adCook.size < 3) {
+    const k = weighted(cooks, (x) => x.seed.weight);
+    if (adCook.has(k.id)) continue;
+    adCook.add(k.id);
+    await addAd(k, int(1, 5), 1, "active");
+  }
+
+  // ---- weekly settlement every Sunday: the balance of that moment is paid out by bank transfer,
+  // and a driver holding more customer cash than earned hands it over (an administrator adjustment)
+  const payouts: Prisma.WalletTransactionCreateManyInput[] = [];
+  for (let d = HISTORY_DAYS; d >= 2; d--) {
+    const day = dayStr(d);
+    if (weekdayOf(day) !== 0) continue;
+    const when = at(d, "10:00");
+    let seq = 1;
+    for (const party of ["cook", "driver"] as const) {
+      for (const ref of party === "cook" ? cooks : drivers) {
+        const bal = round2(ledger.filter((e) => e.party === party && e.id === ref.id && e.at < when).reduce((s, e) => s + e.amount, 0));
+        if (bal <= -30) {
+          payouts.push({ cookId: party === "cook" ? ref.id : null, driverId: party === "driver" ? ref.id : null, type: "adjustment", amount: -bal, description: "تسليم النقد المُحصَّل من العملاء", createdAt: when, adminId });
+          ledger.push({ party, id: ref.id, amount: -bal, at: when });
+          continue;
+        }
+        if (bal < (party === "cook" ? 50 : 30)) continue;
+        const transfer = `TRF-${day.split("-").join("")}-${String(seq++).padStart(2, "0")}`;
+        payouts.push({ cookId: party === "cook" ? ref.id : null, driverId: party === "driver" ? ref.id : null, type: "payout", amount: -bal, transferReference: transfer, description: `payout ${transfer}`, createdAt: when, adminId });
+        ledger.push({ party, id: ref.id, amount: -bal, at: when });
+      }
+    }
+  }
+  await prisma.walletTransaction.createMany({ data: payouts });
+
+  // ---- a few chats between customers and kitchens, all read
+  const chatRows: Prisma.MessageCreateManyInput[] = [];
+  for (let i = 0; i < 14; i++) {
+    const k = pick(cooks);
+    const back = int(2, 70);
+    const pool = customers.filter((c) => c.seed.joined > back && addressNear(c, k));
+    if (!pool.length || k.seed.joined <= back) continue;
+    const c = pick(pool);
+    const start = at(back, hhmm(int(10 * 60, 20 * 60)));
+    pick(CHATS).forEach(([sender, body], j) => chatRows.push({ customerId: c.id, cookId: k.id, senderRole: sender, body, sentAt: plusMinutes(start, j * int(3, 9)), isRead: true }));
+  }
+  await prisma.message.createMany({ data: chatRows });
+
+  // ---- average ratings stored on the kitchen and the driver
+  await prisma.$executeRawUnsafe(`UPDATE home_cook c SET avg_rating = COALESCE((SELECT ROUND(AVG(r.stars), 2) FROM rating r JOIN "order" o ON o.order_id = r.order_id WHERE r.rated_side = 'cook' AND o.cook_id = c.cook_id), 0)`);
+  await prisma.$executeRawUnsafe(`UPDATE driver d SET avg_rating = COALESCE((SELECT ROUND(AVG(r.stars), 2) FROM rating r JOIN "order" o ON o.order_id = r.order_id WHERE r.rated_side = 'driver' AND o.driver_id = d.driver_id), 0)`);
+
+  console.log(`History: ${orders.length} delivered orders, ${pkg.purchases.length} completed packages, ${featured} featured ads, ${payouts.length} settlement entries.`);
 }
 
 main()

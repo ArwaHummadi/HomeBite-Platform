@@ -4,7 +4,7 @@ HomeBite is a web platform that connects home cooks (الأسر المنتجة) 
 Customers order meals from cooks near them, drivers deliver the orders, and an administrator
 manages the platform.
 
-This is our graduation project. The Arabic guide is in `README-ar.md`.
+This is our graduation project.
 
 ## Built with
 
