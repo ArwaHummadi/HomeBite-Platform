@@ -92,10 +92,18 @@ export function secureCookies(env: Env = process.env): boolean {
   return resolveAppEnv(env) === "production";
 }
 
-/** Mail transport chosen by MAIL_PROVIDER: "resend" sends real e-mail; "inbox" only keeps it in the app. */
-export function mailTransport(env: Env = process.env): "resend" | "inbox" {
+/**
+ * The MAIL_PROVIDER setting: "inbox" keeps e-mail in the app, "resend" really sends it, "both" keeps
+ * it and sends it, except to the seeded demo accounts. Anything else (and the old "file") is "inbox".
+ */
+export function mailMode(env: Env = process.env): "inbox" | "resend" | "both" {
   const want = (env.MAIL_PROVIDER ?? "inbox").trim().toLowerCase();
-  return want === "resend" && env.RESEND_API_KEY ? "resend" : "inbox";
+  return want === "resend" || want === "both" ? want : "inbox";
+}
+
+/** Mail transport: "resend" sends real e-mail (resend or both, with a key); "inbox" only keeps it in the app. */
+export function mailTransport(env: Env = process.env): "resend" | "inbox" {
+  return mailMode(env) !== "inbox" && env.RESEND_API_KEY ? "resend" : "inbox";
 }
 
 // ---------------------------------------------------------------- startup check
@@ -169,7 +177,8 @@ export function checkEnvironment(env: Env): EnvReport {
   // providers
   const mail = (env.MAIL_PROVIDER ?? "inbox").trim().toLowerCase();
   if (mail === "file") warnings.push("MAIL_PROVIDER=file is now called inbox (same behaviour: the e-mail is kept in the app, not sent).");
-  if (mail !== "resend" && mail !== "inbox" && mail !== "file") errors.push(`MAIL_PROVIDER="${mail}" is not valid. Use inbox or resend.`);
+  if (mail !== "resend" && mail !== "inbox" && mail !== "both" && mail !== "file") errors.push(`MAIL_PROVIDER="${mail}" is not valid. Use inbox, resend or both.`);
+  const sends = mail === "resend" || mail === "both";
   const storage = (env.STORAGE_PROVIDER ?? "local").trim().toLowerCase();
   const r2Ready = !!(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY && env.R2_BUCKET);
   const payment = (env.PAYMENT_PROVIDER ?? "mock").trim().toLowerCase();
@@ -178,21 +187,24 @@ export function checkEnvironment(env: Env): EnvReport {
     if (env.DEV_TOOLS) errors.push("DEV_TOOLS must not be set in production.");
     if (env.TESTLAB_KEY) errors.push("TESTLAB_KEY must not be set in production: the Test Lab does not exist there.");
     if (env.NODE_ENV !== "production") errors.push("Production needs a production build: run `npm run build`, then `npm start`.");
-    if (mail !== "resend") errors.push("MAIL_PROVIDER must be resend in production; the inbox only keeps e-mail inside the app.");
+    if (mail === "both") errors.push("MAIL_PROVIDER must be resend in production; both is for development and test, where the inbox exists.");
+    else if (mail !== "resend") errors.push("MAIL_PROVIDER must be resend in production; the inbox only keeps e-mail inside the app.");
     else if (!env.RESEND_API_KEY) errors.push("RESEND_API_KEY is missing.");
     if (mail === "resend" && !(env.MAIL_FROM ?? "").trim()) errors.push("MAIL_FROM is missing; use a sender on a domain verified in Resend.");
     if (storage !== "r2") errors.push("STORAGE_PROVIDER must be r2 in production; files on the container disk are lost on every deploy.");
     else if (!r2Ready) errors.push("R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET are required for r2 storage.");
     if (payment === "moyasar" && !(env.MOYASAR_SECRET_KEY && env.MOYASAR_PUBLISHABLE_KEY)) errors.push("MOYASAR_PUBLISHABLE_KEY and MOYASAR_SECRET_KEY are required for PAYMENT_PROVIDER=moyasar.");
   } else {
-    if (mail === "resend" && !env.RESEND_API_KEY) warnings.push("MAIL_PROVIDER=resend has no RESEND_API_KEY, so e-mail is only kept in the inbox.");
+    if (sends && !env.RESEND_API_KEY) warnings.push(`MAIL_PROVIDER=${mail} has no RESEND_API_KEY, so e-mail is only kept in the inbox.`);
+    if (sends && env.RESEND_API_KEY && !(env.MAIL_FROM ?? "").trim()) warnings.push("MAIL_FROM is not set; Resend only sends from a domain verified there.");
     if (storage === "r2" && !r2Ready) warnings.push("STORAGE_PROVIDER=r2 is missing R2 keys, so uploads stay on the local disk.");
   }
 
   if (test) {
     if (env.NODE_ENV !== "production") warnings.push("APP_ENV=test should run a production build (`npm run build`, then `npm start`).");
     if (payment !== "moyasar") warnings.push("Payments use the built-in payment page with test cards; no money moves.");
-    if (mail !== "resend") warnings.push("E-mails are not sent; they are kept in the testing tools' inbox.");
+    if (!sends || !env.RESEND_API_KEY) warnings.push("E-mails are not sent; they are kept in the testing tools' inbox.");
+    else if (mail === "both") warnings.push("E-mails are kept in the testing tools' inbox and sent by Resend, except to the seeded demo accounts.");
     if (storage !== "r2" || !r2Ready) warnings.push("Uploads are saved on this machine's disk; on Railway they disappear on every redeploy (use STORAGE_PROVIDER=r2).");
   }
 

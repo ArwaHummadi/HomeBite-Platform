@@ -1,6 +1,8 @@
 // APP_ENV and the startup safety check.
 import { describe, expect, it } from "vitest";
-import { appBaseUrl, appPort, checkEnvironment, mailTransport, resolveAppEnv, secureCookies } from "@/server/env";
+import { appBaseUrl, appPort, checkEnvironment, mailMode, mailTransport, resolveAppEnv, secureCookies } from "@/server/env";
+import { isSeedAddress } from "@/server/providers/mail/seed-address";
+import { ADMIN, COOKS, CUSTOMERS, DRIVERS, PENDING_COOK } from "../../prisma/seed/data";
 
 const SECRET_A = "a".repeat(64);
 const SECRET_B = "b".repeat(64);
@@ -70,6 +72,23 @@ describe("addresses and cookies", () => {
     expect(mailTransport({ MAIL_PROVIDER: "file" })).toBe("inbox");
     expect(mailTransport({ MAIL_PROVIDER: "resend" })).toBe("inbox");
     expect(mailTransport({ MAIL_PROVIDER: "resend", RESEND_API_KEY: "k" })).toBe("resend");
+    expect(mailTransport({ MAIL_PROVIDER: "both" })).toBe("inbox");
+    expect(mailTransport({ MAIL_PROVIDER: "both", RESEND_API_KEY: "k" })).toBe("resend");
+  });
+
+  it("reads MAIL_PROVIDER as inbox, resend or both", () => {
+    expect(mailMode({})).toBe("inbox");
+    expect(mailMode({ MAIL_PROVIDER: "file" })).toBe("inbox");
+    expect(mailMode({ MAIL_PROVIDER: "Resend" })).toBe("resend");
+    expect(mailMode({ MAIL_PROVIDER: " both " })).toBe("both");
+  });
+
+  it("knows the seeded demo addresses", () => {
+    const seeded = [ADMIN.email, PENDING_COOK.email, ...COOKS.map((c) => c.email), ...CUSTOMERS.map((c) => c.email), ...DRIVERS.map((d) => d.email)];
+    for (const address of seeded) expect(isSeedAddress(address)).toBe(true);
+    expect(isSeedAddress(" Ahmed.Alqahtani@Mail.com ")).toBe(true);
+    expect(isSeedAddress("someone@gmail.com")).toBe(false);
+    expect(isSeedAddress("support@homebite.sa")).toBe(false);
   });
 });
 
@@ -91,6 +110,7 @@ describe("checkEnvironment", () => {
     expect(bad({ TESTLAB_KEY: "abc" })).toHaveLength(1);
     expect(bad({ NODE_ENV: "development" })).toHaveLength(1);
     expect(bad({ MAIL_PROVIDER: "inbox" })).toHaveLength(1);
+    expect(bad({ MAIL_PROVIDER: "both" })).toHaveLength(1);
     expect(bad({ RESEND_API_KEY: undefined })).toHaveLength(1);
     expect(bad({ STORAGE_PROVIDER: "local" })).toHaveLength(1);
     expect(bad({ R2_BUCKET: undefined })).toHaveLength(1);
@@ -104,6 +124,13 @@ describe("checkEnvironment", () => {
     expect(r.warnings.some((w) => w.includes("payment page"))).toBe(true);
     expect(r.warnings.some((w) => w.includes("inbox"))).toBe(true);
     expect(r.warnings.some((w) => w.includes("disk"))).toBe(true);
+  });
+
+  it("accepts both outside production and says what it does", () => {
+    const r = checkEnvironment({ ...devEnv, APP_ENV: "test", NODE_ENV: "production", APP_URL: "https://demo.example.com", MAIL_PROVIDER: "both", RESEND_API_KEY: "re_123", MAIL_FROM: "HomeBite <no-reply@example.com>" });
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.some((w) => w.includes("except to the seeded demo accounts"))).toBe(true);
+    expect(r.warnings.some((w) => w.includes("not sent"))).toBe(false);
   });
 
   it("stops every environment without the database or the secrets", () => {
